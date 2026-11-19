@@ -23,6 +23,7 @@
 #include "sensors.h"
 #include "storage.h"
 #include "time_svc.h"
+#include "web_ui.h"
 #include "wifi_mgr.h"
 
 using namespace ylog;
@@ -195,9 +196,16 @@ void pageFinish() {
   Serial.printf("[ota] installed %s from the page, restarting\n", up.version);
 }
 
+bool upForbidden = false;  // this upload failed the page check (D103): its data is dropped, onDone answers 403
+
 void onUpload() {
   HTTPUpload& u = srv->upload();
   rtos::watchdogFeed();
+  if (u.status == UPLOAD_FILE_START) upForbidden = !web_ui::allowWrite(false);
+  if (upForbidden) {
+    if (u.status == UPLOAD_FILE_WRITE) paceBlock(u.currentSize, true);
+    return;
+  }
   if (u.status == UPLOAD_FILE_START) {
     paceStart();
     up = PageUpload();
@@ -226,6 +234,7 @@ void onUpload() {
 }
 
 void onDone() {
+  if (!web_ui::allowWrite(true)) return;
   if (!up.active) {
     srv->send(400, "text/plain", "No file received.");
     return;
@@ -519,6 +528,7 @@ void registerRoutes(WebServer& server) {
     srv->send(200, "application/json", statusJson());
   });
   server.on("/api/ota/check", HTTP_POST, []() {
+    if (!web_ui::allowWrite(true)) return;
     if (!cloud::syncEnabled()) {
       srv->send(409, "text/plain", "Sending to the server is off (Cloud screen).");
       return;

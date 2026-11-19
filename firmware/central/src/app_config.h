@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 #ifndef YM_FW_VERSION  // test builds override it (build.sh YM_VERSION=...)
-#define YM_FW_VERSION "3.5.8"
+#define YM_FW_VERSION "3.5.9"
 #endif
 
 // Prototype builds (-DYM_PROTOTYPE=1) add debug serial commands and the simulation (page tab,

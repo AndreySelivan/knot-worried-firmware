@@ -15,8 +15,18 @@ for a fix before publishing details.
 
 | Version | Fixes |
 |---|---|
-| latest release (3.5.8) | yes |
+| latest release (3.5.9) | yes |
 | older releases | no: update to the latest release (official boards can update over the network or from <https://boat.selivanoff.com/downloads>) |
+
+## Fixed
+
+- **Cross-site requests and DNS rebinding (fixed in 3.5.9).** Before 3.5.9 the API accepted ordinary form posts from
+  any web page opened in a browser on the same network (for example a factory reset), and a host name pointing to the
+  unit's address gave another site full access. Since 3.5.9 every request that changes state (all `POST` requests,
+  the firmware upload, the Wi-Fi scan) is accepted only when the `Host` header is the address the request came to,
+  any `Origin` header names that same address, and the page's own header `X-YM-Page: 1` is present; otherwise the unit
+  answers 403. The unit never answers `OPTIONS` preflight requests with CORS headers, so other sites cannot add that
+  header. Scripts that call the API need `-H 'X-YM-Page: 1'` and the unit's IP address.
 
 ## Known limitations
 
@@ -31,14 +41,18 @@ These are known properties of the current design, not bugs to report. Keep them 
 - **No password on the unit's page and API by default** (there is no login at all). Anyone who can reach the unit
   (on its access point or on the boat network) can see the readings and the log, add or delete Wi-Fi networks, change
   the access point password, sensor settings and time, switch sending to the server off, clear the log, unlink the
-  unit, start a factory reset and upload a signed update. The confirmation words (`CLEAR`, `RESET`, `UNLINK`) only
+  unit, start a factory reset and upload a signed update (from the unit's page or with a script that sends the
+  page header). The confirmation words (`CLEAR`, `RESET`, `UNLINK`) only
   prevent mistakes; they are not protection.
 - **Plain HTTP.** The local page has no TLS. Wi-Fi passwords typed on the page cross the network unencrypted, which
   matters most on the open access point. Set an access point password before entering network passwords, or enter them
   on a trusted boat network.
-- **No protection against cross-site requests.** The API accepts ordinary form posts and does not check the
-  `Origin`; a malicious web page opened in a browser on the same network could send commands to the unit (for example
-  a factory reset). DNS rebinding is not prevented either.
+- **Reading is not protected against other web sites.** Requests that only read (status, readings, the log and its CSV,
+  saved network names, the masked link e-mail) are answered whatever the `Host` header says, so a malicious web page
+  using DNS rebinding could read them while a browser on the same network has it open. They cannot change anything
+  (see "Fixed" below).
+- **Changes only by IP address.** The unit has no mDNS or host name of its own: settings can be changed only when the
+  page is opened by the unit's IP address (a name given by the router is refused).
 - **Linking by e-mail from the local network.** Anyone who can reach the page can ask the server to link an unlinked
   unit to their e-mail address (the link is completed only from that mailbox; a unit already linked to another account
   is refused by the server).

@@ -149,8 +149,9 @@ const $=id=>document.getElementById(id);
 const TABS=[['status','Status'],['history','History'],['wifi','Wi-Fi networks'],['time','Time'],['sensors','Sensors'],['log','Log'],['cloud','Cloud'],['update','Update'],['reset','Reset']];
 let tab='status',st=null,cfg=null,hNext=0;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-async function get(u){const r=await fetch(u,{cache:'no-store'});if(!r.ok)throw Error(await r.text());return r.json()}
-async function post(u,d){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(d||{})});const t=await r.text();if(!r.ok)throw Error(t);return t}
+const PH={'X-YM-Page':'1'};
+async function get(u){const r=await fetch(u,{cache:'no-store',headers:PH});if(!r.ok)throw Error(await r.text());return r.json()}
+async function post(u,d){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','X-YM-Page':'1'},body:new URLSearchParams(d||{})});const t=await r.text();if(!r.ok)throw Error(t);return t}
 async function act(msgId,fn){$(msgId).textContent='…';try{$(msgId).textContent=await fn()}catch(e){$(msgId).textContent=e.message}}
 const fmtT=t=>t?new Date(t*1000).toLocaleString():'unknown';
 const dur=s=>{s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?h+' h '+m+' min':m?m+' min '+s%60+' s':s+' s'};
@@ -258,7 +259,7 @@ function unlink(){act('uMsg',async()=>{const t=await post('/api/cloud/unlink',{c
 function reset(){act('rstMsg',()=>post('/api/reset',{confirm:$('rstWord').value.trim()}))}
 function upload(){const f=$('oFile').files[0];if(!f){$('oMsg').textContent='Choose a file first.';return}const x=new XMLHttpRequest(),fd=new FormData();fd.append('file',f,f.name);
 $('oProg').style.display='block';$('oMsg').textContent='Uploading…';x.upload.onprogress=e=>{if(e.lengthComputable)$('oProg').value=e.loaded*100/e.total};
-x.onload=()=>{$('oMsg').textContent=x.responseText;if(x.status==200)setTimeout(()=>location.reload(),20000)};x.onerror=()=>{$('oMsg').textContent='Upload failed (connection lost).'};x.open('POST','/api/ota');x.send(fd)}
+x.onload=()=>{$('oMsg').textContent=x.responseText;if(x.status==200)setTimeout(()=>location.reload(),20000)};x.onerror=()=>{$('oMsg').textContent='Upload failed (connection lost).'};x.open('POST','/api/ota');x.setRequestHeader('X-YM-Page','1');x.send(fd)}
 show('status');setInterval(()=>{if(tab=='status'||tab=='update')status()},5000);
 </script>
 )YMHTML"

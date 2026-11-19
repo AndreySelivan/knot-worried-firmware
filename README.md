@@ -4,7 +4,7 @@ Firmware for the **Knot Worried monitor**: a small do-it-yourself box for a boat
 water, battery voltage, temperature and humidity, keeps a log of what happened, and sends it to your account on
 <https://boat.selivanoff.com> when it has internet. It keeps working and logging without internet.
 
-This repository holds the source code of firmware version **3.5.8**, its tests, and the tools to build and sign it.
+This repository holds the source code of firmware version **3.5.9**, its tests, and the tools to build and sign it.
 It is released under the MIT license (see `LICENSE`). The Knot Worried name and logo are not licensed under the MIT
 license.
 
@@ -127,7 +127,8 @@ Uploading over USB keeps the settings, Wi-Fi networks, the device key and the lo
 for the server).
 
 First start: the unit opens a Wi-Fi access point `YachtMonitor-XXXX`; join it and open <http://192.168.77.1> (the page
-usually opens by itself). Step-by-step: `docs/DIY.md`, sections 4–5.
+usually opens by itself). Step-by-step: `docs/DIY.md`, sections 4–5. Settings can be changed only from the unit's own
+page opened by its IP address; scripts calling its API must send the header `X-YM-Page: 1` (`SECURITY.md`).
 
 ## Updates and signing
 

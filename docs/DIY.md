@@ -194,9 +194,12 @@ current owner first. **Unlink** (type `UNLINK`) forgets the link on the unit.
   stopped for 2 minutes, no water, the log idle), checks the signature, installs, runs a self-test and rolls back by
   itself if the new version does not work.
 - A signed `.ymfw` file can also be uploaded on the **Update** screen.
-- Only files signed with the project's release key are accepted. Firmware you compile yourself cannot be installed
-  over the network or through the page; install it by USB (and you lose network updates until you return to an
-  official factory image).
+- Only files signed with a key built into the firmware the unit runs (`firmware/central/src/app/ota_keys.h`) are
+  accepted; the official firmware carries only the project's release key.
+- Firmware you build yourself can always be installed by USB: with `arduino-cli upload`, esptool, or Espressif's
+  web flasher in the browser (section 3, fallback). Through the unit's page (**Update** screen) it installs only
+  if it is signed with your own key and that key is in `ota_keys.h` of the firmware on the unit
+  (`docs/KEYS.md`). A build with your own key does not take updates from the official server.
 
 ## 7. Reset and clearing
 
@@ -212,6 +215,8 @@ current owner first. **Unlink** (type `UNLINK`) forgets the link on the unit.
 - ESP32-S3 N16R8 only (16 MB flash, 8 MB OPI PSRAM). The partition table is fixed: two 3 MB application slots,
   about 10 MB for the log.
 - Wi-Fi 2.4 GHz, WPA2/open networks; no marina captive portals, no Ethernet, no cellular.
+- Settings can be changed only from the unit's own page opened by its IP address (since 3.5.9): requests from other
+  web sites, or through a host name, are refused.
 - The page is English only and has no login: anyone on the boat network or the access point can open it. Set an
   access point password and keep the boat network private.
 - One server: `https://boat.selivanoff.com`. Without internet the unit keeps working and keeps its log (about

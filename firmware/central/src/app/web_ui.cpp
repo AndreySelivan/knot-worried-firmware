@@ -7,6 +7,7 @@
 
 #include "../app_config.h"
 #include "../core/cred_store.h"
+#include "../core/web_guard.h"
 #if YM_PROTOTYPE
 #include "../core/sim_source.h"
 #endif
@@ -57,6 +58,24 @@ uint32_t argU32(const char* name, uint32_t def = 0) {
 }
 long argLong(const char* name, long def = 0) {
   return server.hasArg(name) ? strtol(server.arg(name).c_str(), nullptr, 10) : def;
+}
+
+// Requests that change state come only from the unit's own page (D103, core/web_guard.h).
+bool guardOk(bool reply) {
+  String host = server.hostHeader(), origin = server.header("Origin"), page = server.header(yweb::kPageHeader);
+  String local = server.client().localIP().toString();
+  yweb::Guard g = yweb::check(host.c_str(), origin.c_str(), page.c_str(), local.c_str());
+  if (g == yweb::Guard::Ok) return true;
+  if (reply) {
+    server.send(403, "text/plain", yweb::guardText(g));
+    Serial.printf("[web] 403 %s: %s (Host '%.40s')\n", server.uri().c_str(), yweb::guardText(g), host.c_str());
+  }
+  return false;
+}
+WebServer::THandlerFunction guarded(WebServer::THandlerFunction f) {
+  return [f]() {
+    if (guardOk(true)) f();
+  };
 }
 long argLong(const String& name, long def = 0) { return argLong(name.c_str(), def); }
 
@@ -600,41 +619,47 @@ void handleReset() {
 }
 
 void setupRoutes() {
+  static const char* hdrs[] = {"Origin", yweb::kPageHeader};
+  server.collectHeaders(hdrs, 2);  // Host is always kept (hostHeader())
   server.on("/", HTTP_GET, []() { server.send_P(200, "text/html; charset=utf-8", INDEX_HTML); });
   server.on("/api/status", HTTP_GET, handleStatus);
   server.on("/api/sensors", HTTP_GET, handleSensors);
   server.on("/api/sensors/config", HTTP_GET, handleConfigGet);
-  server.on("/api/sensors/config", HTTP_POST, handleConfigPost);
-  server.on("/api/sensors/zero", HTTP_POST, handleZero);
-  server.on("/api/sensors/calibrate", HTTP_POST, handleCalibrate);
+  server.on("/api/sensors/config", HTTP_POST, guarded(handleConfigPost));
+  server.on("/api/sensors/zero", HTTP_POST, guarded(handleZero));
+  server.on("/api/sensors/calibrate", HTTP_POST, guarded(handleCalibrate));
   server.on("/api/log", HTTP_GET, handleLog);
   server.on("/api/log.csv", HTTP_GET, handleCsv);
   server.on("/api/summary", HTTP_GET, handleSummary);
   server.on("/api/log/stats", HTTP_GET, handleLogStats);
-  server.on("/api/log/settings", HTTP_POST, handleLogSettings);
-  server.on("/api/log/clear", HTTP_POST, handleLogClear);
+  server.on("/api/log/settings", HTTP_POST, guarded(handleLogSettings));
+  server.on("/api/log/clear", HTTP_POST, guarded(handleLogClear));
   server.on("/api/wifi", HTTP_GET, handleWifiGet);
-  server.on("/api/wifi/scan", HTTP_GET, handleScan);
-  server.on("/api/wifi/add", HTTP_POST, handleWifiAdd);
-  server.on("/api/wifi/delete", HTTP_POST, []() { handleWifiSlotCmd(NetCmdType::Delete, "Network deleted."); });
-  server.on("/api/wifi/connect", HTTP_POST, []() { handleWifiSlotCmd(NetCmdType::ConnectSlot, "Connecting..."); });
-  server.on("/api/wifi/priority", HTTP_POST, []() { handleWifiSlotCmd(NetCmdType::Priority, "Priority saved."); });
-  server.on("/api/ap", HTTP_POST, handleAp);
-  server.on("/api/ap/password", HTTP_POST, handleApPassword);
+  server.on("/api/wifi/scan", HTTP_GET, guarded(handleScan));
+  server.on("/api/wifi/add", HTTP_POST, guarded(handleWifiAdd));
+  server.on("/api/wifi/delete", HTTP_POST, guarded([]() { handleWifiSlotCmd(NetCmdType::Delete, "Network deleted."); }));
+  server.on("/api/wifi/connect", HTTP_POST, guarded([]() { handleWifiSlotCmd(NetCmdType::ConnectSlot, "Connecting..."); }));
+  server.on("/api/wifi/priority", HTTP_POST, guarded([]() { handleWifiSlotCmd(NetCmdType::Priority, "Priority saved."); }));
+  server.on("/api/ap", HTTP_POST, guarded(handleAp));
+  server.on("/api/ap/password", HTTP_POST, guarded(handleApPassword));
   server.on("/api/time", HTTP_GET, handleTimeGet);
-  server.on("/api/time", HTTP_POST, handleTimeSet);
-  server.on("/api/time/ntp", HTTP_POST, handleTimeNtp);
+  server.on("/api/time", HTTP_POST, guarded(handleTimeSet));
+  server.on("/api/time/ntp", HTTP_POST, guarded(handleTimeNtp));
 #if YM_PROTOTYPE
   server.on("/api/sim", HTTP_GET, handleSimGet);
-  server.on("/api/sim", HTTP_POST, handleSimPost);
+  server.on("/api/sim", HTTP_POST, guarded(handleSimPost));
 #endif
-  server.on("/api/reset", HTTP_POST, handleReset);
+  server.on("/api/reset", HTTP_POST, guarded(handleReset));
   server.on("/api/cloud", HTTP_GET, handleCloudGet);
-  server.on("/api/cloud/claim", HTTP_POST, handleCloudClaim);
-  server.on("/api/cloud/unlink", HTTP_POST, handleCloudUnlink);
-  server.on("/api/cloud/sync", HTTP_POST, handleCloudSync);
+  server.on("/api/cloud/claim", HTTP_POST, guarded(handleCloudClaim));
+  server.on("/api/cloud/unlink", HTTP_POST, guarded(handleCloudUnlink));
+  server.on("/api/cloud/sync", HTTP_POST, guarded(handleCloudSync));
   ota::registerRoutes(server);
   server.onNotFound([]() {
+    if (server.method() == HTTP_OPTIONS) {  // no CORS preflight answers: other sites cannot add X-YM-Page (D103)
+      server.send(405, "text/plain", "Not allowed.");
+      return;
+    }
     // Captive portal only for clients of the access point (decided by the local address).
     wifi_mgr::State s = wifi_mgr::state();
     if (s.apActive && server.client().localIP().toString() == wifi_mgr::ipString(s.apIp)) {
@@ -649,6 +674,8 @@ void setupRoutes() {
 }  // namespace
 
 void setDeviceId(const char* id) { deviceId = id; }
+
+bool allowWrite(bool reply) { return guardOk(reply); }
 
 void taskFn(void*) {
   rtos::watchdogSubscribe();

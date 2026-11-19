@@ -1,6 +1,6 @@
 # Firmware signing keys
 
-How firmware updates are signed and checked. Firmware 3.5.8. File format: `docs/YMFW_FORMAT.md`; how the unit
+How firmware updates are signed and checked. Firmware 3.5.9. File format: `docs/YMFW_FORMAT.md`; how the unit
 checks a file: `docs/FIRMWARE_ARCHITECTURE.md`, section 13; decisions D54, D64, D88, D94 in `docs/DESIGN_NOTES.md`.
 
 ## The scheme
@@ -58,7 +58,8 @@ python3 tools/verify_ymfw.py knot-worried-3.5.8.ymfw --version 3.5.8
   the `ota_keys.h` of the firmware that will receive the file.
 - Do not rebuild between building and signing: every build differs (the ELF hash inside the image).
 - Upload the file on the unit's **Update** screen or with
-  `curl -F file=@knot-worried-3.5.8.ymfw http://<unit address>/api/ota`.
+  `curl -H 'X-YM-Page: 1' -F file=@knot-worried-3.5.8.ymfw http://<unit IP>/api/ota`
+  (the unit accepts changes only with this header and only when addressed by its IP).
 - `tools/inspect_ymfw.py FILE` prints and checks the manifest and the image without checking the signature.
 
 ## Changing a key
