@@ -1,0 +1,1135 @@
+{
+  "format": "yacht-monitor event types",
+  "version": 1,
+  "firmware": "3.5.8",
+  "record": {
+    "size": 32,
+    "endianness": "little",
+    "fields": [
+      {
+        "name": "magic",
+        "offset": 0,
+        "type": "u16",
+        "value": "0x4C59"
+      },
+      {
+        "name": "version",
+        "offset": 2,
+        "type": "u8",
+        "value": 1
+      },
+      {
+        "name": "type",
+        "offset": 3,
+        "type": "u8",
+        "description": "code from event_types"
+      },
+      {
+        "name": "seq",
+        "offset": 4,
+        "type": "u32",
+        "description": "grows across restarts; unique within an epoch"
+      },
+      {
+        "name": "utc",
+        "offset": 8,
+        "type": "u32",
+        "description": "unix seconds UTC, 0 = unknown when written (see TIME_ANCHOR)"
+      },
+      {
+        "name": "uptime_s",
+        "offset": 12,
+        "type": "u32"
+      },
+      {
+        "name": "boot_id",
+        "offset": 16,
+        "type": "u16"
+      },
+      {
+        "name": "flags",
+        "offset": 18,
+        "type": "u8",
+        "bits": {
+          "0x01": "SENT (not meaningful on the server)",
+          "0x06": "TIME_TRUST: (flags>>1)&3, 0 unconfirmed, 1 set manually, 2 NTP",
+          "0x08": "THRESHOLD",
+          "0x10": "SIM (simulated data)",
+          "0x20": "REFERENCE (first value after start)"
+        }
+      },
+      {
+        "name": "severity",
+        "offset": 19,
+        "type": "u8",
+        "enum": {
+          "0": "info",
+          "1": "warning",
+          "2": "alarm"
+        }
+      },
+      {
+        "name": "source",
+        "offset": 20,
+        "type": "u32",
+        "enum": "sources"
+      },
+      {
+        "name": "data",
+        "offset": 24,
+        "type": "bytes",
+        "size": 6,
+        "description": "layout per type"
+      },
+      {
+        "name": "crc16",
+        "offset": 30,
+        "type": "u16",
+        "description": "CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) over bytes 0..29"
+      }
+    ]
+  },
+  "classes": {
+    "work": "stored in both logging profiles (work is the default)",
+    "debug": "service event: stored only in the debug profile (switched on the page: Sensors, Logging profile)"
+  },
+  "metrics": {
+    "1": "voltage",
+    "2": "current",
+    "3": "temperature",
+    "4": "humidity",
+    "5": "water"
+  },
+  "units": {
+    "1": {
+      "name": "V",
+      "scale": 0.001
+    },
+    "2": {
+      "name": "A",
+      "scale": 0.001
+    },
+    "3": {
+      "name": "degC",
+      "scale": 0.001
+    },
+    "4": {
+      "name": "%RH",
+      "scale": 0.001
+    },
+    "5": {
+      "name": "state",
+      "description": "water: 1000 = wet, 0 = dry"
+    }
+  },
+  "sources": {
+    "0x00": "central",
+    "0x11": "V1",
+    "0x12": "V2",
+    "0x13": "V3",
+    "0x14": "V4",
+    "0x21": "pump 1 current",
+    "0x22": "pump 2 current",
+    "0x31-0x38": "temperature T1..T8 (DS18B20)",
+    "0x41": "humidity (SHT)",
+    "0x42": "enclosure temperature (SHT)",
+    "0x51": "bilge water sensor",
+    "0x61": "device ADS1115 #1 (voltages)",
+    "0x62": "device ADS1115 #2 (currents)",
+    "0x63": "device INA226 (V1)",
+    "0x64": "device SHT"
+  },
+  "event_types": [
+    {
+      "code": 1,
+      "name": "BOOT",
+      "class": "work",
+      "severity": "0",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "reset_reason",
+            "offset": 0,
+            "type": "i32",
+            "description": "esp_reset_reason_t: 1 power-on, 3 software, 4 panic, 6/7 watchdog, 9 brown-out ..."
+          }
+        ]
+      },
+      "description": "Central started"
+    },
+    {
+      "code": 2,
+      "name": "WIFI_CONNECTED",
+      "class": "debug",
+      "severity": "0",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "slot",
+            "offset": 0,
+            "type": "i32",
+            "description": "saved network slot 0..19, -1 = network from the setup page"
+          }
+        ]
+      },
+      "description": "Station connected"
+    },
+    {
+      "code": 3,
+      "name": "WIFI_LOST",
+      "class": "debug",
+      "severity": "1",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "slot",
+            "offset": 0,
+            "type": "i32",
+            "description": "slot, -1 = setup-page network did not connect"
+          }
+        ]
+      },
+      "description": "Station connection lost"
+    },
+    {
+      "code": 4,
+      "name": "AP_ON",
+      "class": "debug",
+      "severity": "0",
+      "source": "0",
+      "data": {
+        "layout": "ap",
+        "fields": [
+          {
+            "name": "on",
+            "offset": 0,
+            "type": "u32"
+          },
+          {
+            "name": "subnet_index",
+            "offset": 4,
+            "type": "u8",
+            "description": "0 192.168.77.1, 1 192.168.78.1, 2 10.177.77.1"
+          },
+          {
+            "name": "secured",
+            "offset": 5,
+            "type": "u8",
+            "description": "1 = WPA2"
+          }
+        ]
+      },
+      "description": "Access point on"
+    },
+    {
+      "code": 5,
+      "name": "AP_OFF",
+      "class": "debug",
+      "severity": "0",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "reason",
+            "offset": 0,
+            "type": "i32",
+            "description": "1 idle timeout, 3 user; severity 1 = could not start"
+          }
+        ]
+      },
+      "description": "Access point off"
+    },
+    {
+      "code": 6,
+      "name": "DEBUG_VALUE",
+      "class": "debug",
+      "severity": "0",
+      "source": "0x21-0x22",
+      "data": {
+        "layout": "measurement",
+        "fields": [
+          {
+            "name": "value_milli",
+            "offset": 0,
+            "type": "i32",
+            "scale": 0.001,
+            "unit": "by unit code"
+          },
+          {
+            "name": "metric",
+            "offset": 4,
+            "type": "u8",
+            "enum": "metrics"
+          },
+          {
+            "name": "unit",
+            "offset": 5,
+            "type": "u8",
+            "enum": "units"
+          }
+        ]
+      },
+      "description": "Pump current by 0.5 A step (debug profile only)"
+    },
+    {
+      "code": 10,
+      "name": "PUMP_ON",
+      "class": "work",
+      "severity": "0",
+      "source": "0x21-0x22",
+      "data": {
+        "layout": "measurement",
+        "fields": [
+          {
+            "name": "value_milli",
+            "offset": 0,
+            "type": "i32",
+            "scale": 0.001,
+            "unit": "by unit code"
+          },
+          {
+            "name": "metric",
+            "offset": 4,
+            "type": "u8",
+            "enum": "metrics"
+          },
+          {
+            "name": "unit",
+            "offset": 5,
+            "type": "u8",
+            "enum": "units"
+          }
+        ]
+      },
+      "description": "Pump started (current above pumpOnMa, default 1.0 A, for pumpOnMs, default 1 s); value = current at start"
+    },
+    {
+      "code": 11,
+      "name": "PUMP_OFF",
+      "class": "work",
+      "severity": "0",
+      "source": "0x21-0x22",
+      "data": {
+        "layout": "pump_off",
+        "fields": [
+          {
+            "name": "duration_s",
+            "offset": 0,
+            "type": "u32",
+            "unit": "s"
+          },
+          {
+            "name": "peak_current",
+            "offset": 4,
+            "type": "u16",
+            "scale": 0.01,
+            "unit": "A"
+          }
+        ]
+      },
+      "description": "Pump stopped (current below pumpOffMa, default 0.6 A, for pumpOffMs, default 2 s)"
+    },
+    {
+      "code": 12,
+      "name": "PUMP_LONG_RUN",
+      "class": "work",
+      "severity": "1",
+      "source": "0x21-0x22",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "minutes",
+            "offset": 0,
+            "type": "u32",
+            "unit": "min"
+          }
+        ]
+      },
+      "description": "Pump running longer than the limit"
+    },
+    {
+      "code": 13,
+      "name": "VALUE",
+      "class": "work",
+      "severity": "0",
+      "source": "channel",
+      "data": {
+        "layout": "measurement",
+        "fields": [
+          {
+            "name": "value_milli",
+            "offset": 0,
+            "type": "i32",
+            "scale": 0.001,
+            "unit": "by unit code"
+          },
+          {
+            "name": "metric",
+            "offset": 4,
+            "type": "u8",
+            "enum": "metrics"
+          },
+          {
+            "name": "unit",
+            "offset": 5,
+            "type": "u8",
+            "enum": "units"
+          }
+        ]
+      },
+      "description": "Measured value, only when it changed by the step since the last record of the channel (reference record after start; humidity next to pump events after a 1 %RH change; flags REFERENCE, THRESHOLD, SIM)"
+    },
+    {
+      "code": 14,
+      "name": "SENSOR_MISSING",
+      "class": "work",
+      "severity": "1",
+      "source": "channel or device",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "value",
+            "offset": 0,
+            "type": "i32"
+          }
+        ]
+      },
+      "description": "Sensor not found at start; temperature (0x31..0x38) and humidity (0x64) sensors: at most once a day, also across restarts"
+    },
+    {
+      "code": 15,
+      "name": "SERVER_CONNECTED",
+      "class": "debug",
+      "severity": "0",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "http_status",
+            "offset": 0,
+            "type": "i32"
+          }
+        ]
+      },
+      "description": "Server answered again"
+    },
+    {
+      "code": 16,
+      "name": "SERVER_LOST",
+      "class": "debug",
+      "severity": "0",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "http_status",
+            "offset": 0,
+            "type": "i32",
+            "description": "HTTP status or negative: -1 no connection (DNS/TCP/TLS), -2 bad answer, -3 write, -4 read"
+          }
+        ]
+      },
+      "description": "Server request failed after it worked"
+    },
+    {
+      "code": 17,
+      "name": "SENSOR_LOST",
+      "class": "work",
+      "severity": "1",
+      "source": "channel or device",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "value",
+            "offset": 0,
+            "type": "i32"
+          }
+        ]
+      },
+      "description": "Sensor stopped responding: 30 s of continuous silence (water sensor 0x51: fault); once, again only after a new SENSOR_FOUND; at most once per 10 min per sensor"
+    },
+    {
+      "code": 18,
+      "name": "SENSOR_FOUND",
+      "class": "work",
+      "severity": "0",
+      "source": "channel or device",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "value",
+            "offset": 0,
+            "type": "i32"
+          }
+        ]
+      },
+      "description": "Sensor working again after 30 s of continuous work; at most once per 10 min per sensor"
+    },
+    {
+      "code": 19,
+      "name": "SENSOR_RANGE",
+      "class": "work",
+      "severity": "1",
+      "source": "channel",
+      "data": {
+        "layout": "measurement",
+        "fields": [
+          {
+            "name": "value_milli",
+            "offset": 0,
+            "type": "i32",
+            "scale": 0.001,
+            "unit": "by unit code"
+          },
+          {
+            "name": "metric",
+            "offset": 4,
+            "type": "u8",
+            "enum": "metrics"
+          },
+          {
+            "name": "unit",
+            "offset": 5,
+            "type": "u8",
+            "enum": "units"
+          }
+        ]
+      },
+      "description": "Reading out of sensor range; at most once per 10 min per sensor"
+    },
+    {
+      "code": 20,
+      "name": "OTA_STARTED",
+      "class": "debug",
+      "severity": "0",
+      "source": "0",
+      "data": {
+        "layout": "none",
+        "fields": []
+      },
+      "description": "Firmware upload or download started"
+    },
+    {
+      "code": 21,
+      "name": "OTA_APPLIED",
+      "class": "work",
+      "severity": "0",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "value",
+            "offset": 0,
+            "type": "i32",
+            "description": "source: 0 page upload, 1 server (update contract v1)"
+          }
+        ]
+      },
+      "description": "Firmware written, restarting"
+    },
+    {
+      "code": 22,
+      "name": "OTA_CONFIRMED",
+      "class": "work",
+      "severity": "0",
+      "source": "0",
+      "data": {
+        "layout": "none",
+        "fields": []
+      },
+      "description": "New firmware passed self-test"
+    },
+    {
+      "code": 23,
+      "name": "OTA_ROLLED_BACK",
+      "class": "work",
+      "severity": "1",
+      "source": "0",
+      "data": {
+        "layout": "none",
+        "fields": []
+      },
+      "description": "Firmware rolled back"
+    },
+    {
+      "code": 24,
+      "name": "OTA_REJECTED",
+      "class": "work",
+      "severity": "1",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "reason",
+            "offset": 0,
+            "type": "i32",
+            "description": "1 format, 2 foreign project, 3 empty key slot, 4 signature, 5 size, 6 version not higher, 7 SHA-256, 8 flash write, 9 not an app image, 10 upload broken off, 11 another update running, 12 download differs from the server announcement"
+          }
+        ]
+      },
+      "description": "Firmware upload rejected"
+    },
+    {
+      "code": 25,
+      "name": "WATER_ON",
+      "class": "work",
+      "severity": "1",
+      "source": "0x51",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "resistance",
+            "offset": 0,
+            "type": "i32",
+            "unit": "ohm",
+            "description": "0 = very low"
+          }
+        ]
+      },
+      "description": "Bilge water appeared (state held at least 5 s, setting waterOnDelayS, default 10 s)"
+    },
+    {
+      "code": 26,
+      "name": "WATER_OFF",
+      "class": "work",
+      "severity": "0",
+      "source": "0x51",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "seconds_wet",
+            "offset": 0,
+            "type": "u32",
+            "unit": "s"
+          }
+        ]
+      },
+      "description": "Bilge dry again (state held at least 5 s, setting waterOffDelayS, default 30 s)"
+    },
+    {
+      "code": 27,
+      "name": "SENSOR_UNSTABLE",
+      "class": "work",
+      "severity": "1",
+      "source": "channel or device",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "changes",
+            "offset": 0,
+            "type": "u32",
+            "description": "how many times the sensor went silent or answered again in the last hour"
+          }
+        ]
+      },
+      "description": "Sensor unstable: one record per hour while it keeps dropping out (at least 4 changes in the hour)"
+    },
+    {
+      "code": 28,
+      "name": "NO_VOLTAGE",
+      "class": "work",
+      "severity": "2",
+      "source": "0x11..0x14",
+      "data": {
+        "layout": "measurement",
+        "fields": [
+          {
+            "name": "value_milli",
+            "offset": 0,
+            "type": "i32",
+            "scale": 0.001,
+            "unit": "by unit code"
+          },
+          {
+            "name": "metric",
+            "offset": 4,
+            "type": "u8",
+            "enum": "metrics"
+          },
+          {
+            "name": "unit",
+            "offset": 5,
+            "type": "u8",
+            "enum": "units"
+          }
+        ]
+      },
+      "description": "No voltage: channel below 1 V for 10 s during work, after a value of 1 V or more in this boot (never at start)"
+    },
+    {
+      "code": 29,
+      "name": "VOLTAGE_BACK",
+      "class": "work",
+      "severity": "0",
+      "source": "0x11..0x14",
+      "data": {
+        "layout": "measurement",
+        "fields": [
+          {
+            "name": "value_milli",
+            "offset": 0,
+            "type": "i32",
+            "scale": 0.001,
+            "unit": "by unit code"
+          },
+          {
+            "name": "metric",
+            "offset": 4,
+            "type": "u8",
+            "enum": "metrics"
+          },
+          {
+            "name": "unit",
+            "offset": 5,
+            "type": "u8",
+            "enum": "units"
+          }
+        ]
+      },
+      "description": "Voltage back: 1.1 V or more for 10 s after NO_VOLTAGE"
+    },
+    {
+      "code": 30,
+      "name": "SETTINGS_CHANGED",
+      "class": "debug",
+      "severity": "0",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "group",
+            "offset": 0,
+            "type": "i32",
+            "description": "1 Wi-Fi, 2 server, 3 access point, 4 sensors, 5 log"
+          }
+        ]
+      },
+      "description": "Settings changed"
+    },
+    {
+      "code": 31,
+      "name": "TIME_SYNCED",
+      "class": "debug",
+      "severity": "0",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "rtc_correction",
+            "offset": 0,
+            "type": "i32",
+            "unit": "s"
+          }
+        ]
+      },
+      "description": "Time synchronized by NTP"
+    },
+    {
+      "code": 32,
+      "name": "RTC_FAULT",
+      "class": "work",
+      "severity": "1",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "code",
+            "offset": 0,
+            "type": "i32",
+            "description": "1 oscillator stopped, 2 not responding"
+          }
+        ]
+      },
+      "description": "RTC fault"
+    },
+    {
+      "code": 33,
+      "name": "TIME_SET_BY_USER",
+      "class": "debug",
+      "severity": "0",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "previous_utc",
+            "offset": 0,
+            "type": "u32",
+            "unit": "unix s"
+          }
+        ]
+      },
+      "description": "Time set manually"
+    },
+    {
+      "code": 34,
+      "name": "RTC_DETECTED",
+      "class": "debug",
+      "severity": "0",
+      "source": "0",
+      "data": {
+        "layout": "none",
+        "fields": []
+      },
+      "description": "RTC found"
+    },
+    {
+      "code": 35,
+      "name": "RTC_MISSING",
+      "class": "work",
+      "severity": "1",
+      "source": "0",
+      "data": {
+        "layout": "none",
+        "fields": []
+      },
+      "description": "RTC not found"
+    },
+    {
+      "code": 36,
+      "name": "TIME_ANCHOR",
+      "class": "work",
+      "severity": "0",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "utc_minus_uptime",
+            "offset": 0,
+            "type": "u32",
+            "unit": "unix s",
+            "description": "restores utc of records of the same boot_id written with utc = 0: utc = anchor + uptime_s"
+          }
+        ]
+      },
+      "description": "Time anchor (work profile: only the first of each boot, the one that restores time)"
+    },
+    {
+      "code": 37,
+      "name": "CALIBRATED",
+      "class": "debug",
+      "severity": "0",
+      "source": "channel",
+      "data": {
+        "layout": "calibrated",
+        "fields": [
+          {
+            "name": "value",
+            "offset": 0,
+            "type": "i32",
+            "description": "zero: uV; gain: millionths; offset: mV"
+          },
+          {
+            "name": "what",
+            "offset": 4,
+            "type": "u8",
+            "description": "1 current zero, 2 voltage gain, 3 voltage offset"
+          }
+        ]
+      },
+      "description": "Calibration changed"
+    },
+    {
+      "code": 38,
+      "name": "SETTINGS_SCHEMA_NEWER",
+      "class": "debug",
+      "severity": "1",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "schema",
+            "offset": 0,
+            "type": "i32"
+          }
+        ]
+      },
+      "description": "Settings from newer firmware, defaults used"
+    },
+    {
+      "code": 39,
+      "name": "SETTINGS_MIGRATED",
+      "class": "debug",
+      "severity": "0",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "schema",
+            "offset": 0,
+            "type": "i32"
+          }
+        ]
+      },
+      "description": "Settings migrated"
+    },
+    {
+      "code": 40,
+      "name": "ALARM_RAISED",
+      "class": "work",
+      "severity": "2",
+      "source": "channel",
+      "data": {
+        "layout": "measurement",
+        "fields": [
+          {
+            "name": "value_milli",
+            "offset": 0,
+            "type": "i32",
+            "scale": 0.001,
+            "unit": "by unit code"
+          },
+          {
+            "name": "metric",
+            "offset": 4,
+            "type": "u8",
+            "enum": "metrics"
+          },
+          {
+            "name": "unit",
+            "offset": 5,
+            "type": "u8",
+            "enum": "units"
+          }
+        ]
+      },
+      "description": "Threshold alarm (flag THRESHOLD); voltage: only after a value within the limits in this boot, not below 1 V (that is NO_VOLTAGE)"
+    },
+    {
+      "code": 41,
+      "name": "ALARM_CLEARED",
+      "class": "work",
+      "severity": "0",
+      "source": "channel",
+      "data": {
+        "layout": "measurement",
+        "fields": [
+          {
+            "name": "value_milli",
+            "offset": 0,
+            "type": "i32",
+            "scale": 0.001,
+            "unit": "by unit code"
+          },
+          {
+            "name": "metric",
+            "offset": 4,
+            "type": "u8",
+            "enum": "metrics"
+          },
+          {
+            "name": "unit",
+            "offset": 5,
+            "type": "u8",
+            "enum": "units"
+          }
+        ]
+      },
+      "description": "Alarm cleared"
+    },
+    {
+      "code": 45,
+      "name": "SIM_ON",
+      "class": "debug",
+      "severity": "0",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "scenario",
+            "offset": 0,
+            "type": "i32",
+            "description": "0 normal, 1 longrun, 2 faults"
+          }
+        ]
+      },
+      "description": "Simulation started. Written only by prototype builds (YM_PROTOTYPE=1) since 3.3.0; not deprecated"
+    },
+    {
+      "code": 46,
+      "name": "SIM_OFF",
+      "class": "debug",
+      "severity": "0",
+      "source": "0",
+      "data": {
+        "layout": "none",
+        "fields": []
+      },
+      "description": "Simulation stopped. Written only by prototype builds (YM_PROTOTYPE=1) since 3.3.0; not deprecated"
+    },
+    {
+      "code": 50,
+      "name": "LOG_CLEARED",
+      "class": "work",
+      "severity": "0",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "epoch",
+            "offset": 0,
+            "type": "u32"
+          }
+        ]
+      },
+      "description": "Log cleared, new epoch"
+    },
+    {
+      "code": 51,
+      "name": "FACTORY_RESET",
+      "class": "work",
+      "severity": "1",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "source",
+            "offset": 0,
+            "type": "i32",
+            "description": "1 BOOT button, 3 page, 4 serial"
+          }
+        ]
+      },
+      "description": "Factory reset"
+    },
+    {
+      "code": 52,
+      "name": "LOG_OVERWRITTEN_UNSENT",
+      "class": "work",
+      "severity": "1",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "count",
+            "offset": 0,
+            "type": "u32"
+          }
+        ]
+      },
+      "description": "Unsent records overwritten by the ring"
+    },
+    {
+      "code": 53,
+      "name": "SELF_TEST",
+      "class": "debug",
+      "severity": "0",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "failed_mask",
+            "offset": 0,
+            "type": "u32",
+            "description": "bit 0 nvs, 1 nvs_sec, 2 log, 3 tasks; 0 = passed"
+          }
+        ]
+      },
+      "description": "Self-test result"
+    },
+    {
+      "code": 54,
+      "name": "WATCHDOG_RESET",
+      "class": "work",
+      "severity": "1",
+      "source": "task that stopped feeding the task watchdog: 1 t_log, 2 t_net, 3 t_web, 4 t_io, 5 t_sens, 6 t_sync, 7 loopTask, 0 unknown or not a task watchdog",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "reset_reason",
+            "offset": 0,
+            "type": "i32",
+            "description": "esp_reset_reason: 5 interrupt watchdog, 6 task watchdog, 7 other watchdog"
+          }
+        ]
+      },
+      "description": "The central restarted because of a watchdog; written once at the next start (since 3.5.2)"
+    },
+    {
+      "code": 55,
+      "name": "SERVER_BLOCKED",
+      "class": "work",
+      "severity": "1",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "http_status",
+            "offset": 0,
+            "type": "i32",
+            "description": "403"
+          }
+        ]
+      },
+      "description": "The server answered 403 {\"detail\":\"Not available\"}: this device or e-mail is refused; automatic requests every 6 h; written once on entry, kept over restarts (since 3.5.8)"
+    },
+    {
+      "code": 56,
+      "name": "SERVER_UNBLOCKED",
+      "class": "work",
+      "severity": "0",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "http_status",
+            "offset": 0,
+            "type": "i32",
+            "description": "status of the first other answer to a claim, log batch or heartbeat (registration does not count)"
+          }
+        ]
+      },
+      "description": "The server no longer refuses this device: once after SERVER_BLOCKED (since 3.5.8)"
+    },
+    {
+      "code": 250,
+      "name": "LOG_DROPPED",
+      "class": "work",
+      "severity": "1",
+      "source": "0",
+      "data": {
+        "layout": "value",
+        "fields": [
+          {
+            "name": "count",
+            "offset": 0,
+            "type": "u32"
+          }
+        ]
+      },
+      "description": "Events dropped (queue full)"
+    }
+  ]
+}

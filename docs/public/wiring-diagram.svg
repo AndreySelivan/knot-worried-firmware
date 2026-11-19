@@ -1,0 +1,223 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2100" height="1175" viewBox="0 0 2100 1175" font-family="Helvetica, Arial, sans-serif">
+<title>Knot Worried monitor: wiring diagram</title>
+<rect x="0" y="0" width="2100" height="1175" fill="#ffffff"/>
+<text x="30" y="44" font-size="32" font-weight="bold" text-anchor="start" fill="#000">Knot Worried monitor — wiring diagram</text>
+<text x="30" y="76" font-size="19" font-weight="normal" text-anchor="start" fill="#000">Board: ESP32-S3 N16R8. Pin names as printed on the board. Lines that cross connect ONLY where there is a dot.</text>
+<rect x="20" y="300" width="270" height="600" rx="8" fill="#f2f2f2" stroke="#000" stroke-width="4"/>
+<text x="155" y="275" font-size="24" font-weight="bold" text-anchor="middle" fill="#000">ESP32-S3 board</text>
+<text x="155" y="880" font-size="18" font-weight="normal" text-anchor="middle" fill="#000">(N16R8)</text>
+<line x1="300" y1="340" x2="2080" y2="340" stroke="#d40000" stroke-width="6" stroke-linecap="round"/>
+<rect x="268" y="329" width="22" height="22" fill="#d40000" stroke="#000" stroke-width="2"/>
+<text x="258" y="347" font-size="19" font-weight="bold" text-anchor="end" fill="#000">3V3</text>
+<text x="1745" y="330" font-size="15" font-weight="bold" text-anchor="end" fill="#d40000">3V3</text>
+<line x1="300" y1="390" x2="2080" y2="390" stroke="#e06a00" stroke-width="6" stroke-linecap="round"/>
+<rect x="268" y="379" width="22" height="22" fill="#e06a00" stroke="#000" stroke-width="2"/>
+<text x="258" y="397" font-size="19" font-weight="bold" text-anchor="end" fill="#000">5V</text>
+<text x="1745" y="380" font-size="15" font-weight="bold" text-anchor="end" fill="#e06a00">5V</text>
+<line x1="300" y1="440" x2="2080" y2="440" stroke="#0050d0" stroke-width="6" stroke-linecap="round"/>
+<rect x="268" y="429" width="22" height="22" fill="#0050d0" stroke="#000" stroke-width="2"/>
+<text x="258" y="447" font-size="19" font-weight="bold" text-anchor="end" fill="#000">pin 8  SDA</text>
+<text x="1745" y="430" font-size="15" font-weight="bold" text-anchor="end" fill="#0050d0">pin 8  SDA</text>
+<line x1="300" y1="490" x2="2080" y2="490" stroke="#a87800" stroke-width="6" stroke-linecap="round"/>
+<rect x="268" y="479" width="22" height="22" fill="#a87800" stroke="#000" stroke-width="2"/>
+<text x="258" y="497" font-size="19" font-weight="bold" text-anchor="end" fill="#000">pin 9  SCL</text>
+<text x="1745" y="480" font-size="15" font-weight="bold" text-anchor="end" fill="#a87800">pin 9  SCL</text>
+<line x1="300" y1="540" x2="2080" y2="540" stroke="#008a3a" stroke-width="6" stroke-linecap="round"/>
+<rect x="268" y="529" width="22" height="22" fill="#008a3a" stroke="#000" stroke-width="2"/>
+<text x="258" y="547" font-size="19" font-weight="bold" text-anchor="end" fill="#000">pin 4  1-Wire</text>
+<text x="1745" y="530" font-size="15" font-weight="bold" text-anchor="end" fill="#008a3a">pin 4  1-Wire</text>
+<line x1="300" y1="590" x2="2080" y2="590" stroke="#7a2bbf" stroke-width="6" stroke-linecap="round"/>
+<rect x="268" y="579" width="22" height="22" fill="#7a2bbf" stroke="#000" stroke-width="2"/>
+<text x="258" y="597" font-size="19" font-weight="bold" text-anchor="end" fill="#000">pin 1  current</text>
+<text x="1745" y="580" font-size="15" font-weight="bold" text-anchor="end" fill="#7a2bbf">pin 1  current</text>
+<line x1="300" y1="640" x2="2080" y2="640" stroke="#007c80" stroke-width="6" stroke-linecap="round"/>
+<rect x="268" y="629" width="22" height="22" fill="#007c80" stroke="#000" stroke-width="2"/>
+<text x="258" y="647" font-size="19" font-weight="bold" text-anchor="end" fill="#000">pin 6  water A</text>
+<text x="1745" y="630" font-size="15" font-weight="bold" text-anchor="end" fill="#007c80">pin 6  water A</text>
+<line x1="300" y1="690" x2="2080" y2="690" stroke="#8b4513" stroke-width="6" stroke-linecap="round"/>
+<rect x="268" y="679" width="22" height="22" fill="#8b4513" stroke="#000" stroke-width="2"/>
+<text x="258" y="697" font-size="19" font-weight="bold" text-anchor="end" fill="#000">pin 2  water sense</text>
+<text x="1745" y="680" font-size="15" font-weight="bold" text-anchor="end" fill="#8b4513">pin 2  water sense</text>
+<line x1="300" y1="740" x2="2080" y2="740" stroke="#c0157a" stroke-width="6" stroke-linecap="round"/>
+<rect x="268" y="729" width="22" height="22" fill="#c0157a" stroke="#000" stroke-width="2"/>
+<text x="258" y="747" font-size="19" font-weight="bold" text-anchor="end" fill="#000">pin 7  water B</text>
+<text x="1745" y="730" font-size="15" font-weight="bold" text-anchor="end" fill="#c0157a">pin 7  water B</text>
+<line x1="300" y1="850" x2="2080" y2="850" stroke="#000000" stroke-width="6" stroke-linecap="round"/>
+<rect x="268" y="839" width="22" height="22" fill="#000000" stroke="#000" stroke-width="2"/>
+<text x="258" y="857" font-size="19" font-weight="bold" text-anchor="end" fill="#000">GND</text>
+<text x="1745" y="840" font-size="15" font-weight="bold" text-anchor="end" fill="#000000">GND</text>
+<rect x="330" y="120" width="220" height="90" rx="8" fill="#fffbe6" stroke="#000" stroke-width="3"/>
+<text x="440.0" y="150" font-size="21" font-weight="bold" text-anchor="middle" fill="#000">Clock DS3231</text>
+<text x="440.0" y="174" font-size="16" font-weight="normal" text-anchor="middle" fill="#000">+ CR2032 battery</text>
+<text x="374" y="202" font-size="15" font-weight="bold" text-anchor="middle" fill="#000">VCC</text>
+<text x="418" y="202" font-size="15" font-weight="bold" text-anchor="middle" fill="#000">GND</text>
+<text x="462" y="202" font-size="15" font-weight="bold" text-anchor="middle" fill="#000">SDA</text>
+<text x="506" y="202" font-size="15" font-weight="bold" text-anchor="middle" fill="#000">SCL</text>
+<line x1="374" y1="210" x2="374" y2="340" stroke="#d40000" stroke-width="4" stroke-linecap="round"/>
+<circle cx="374" cy="340" r="7" fill="#000"/>
+<line x1="418" y1="210" x2="418" y2="850" stroke="#000000" stroke-width="4" stroke-linecap="round"/>
+<circle cx="418" cy="850" r="7" fill="#000"/>
+<line x1="462" y1="210" x2="462" y2="440" stroke="#0050d0" stroke-width="4" stroke-linecap="round"/>
+<circle cx="462" cy="440" r="7" fill="#000"/>
+<line x1="506" y1="210" x2="506" y2="490" stroke="#a87800" stroke-width="4" stroke-linecap="round"/>
+<circle cx="506" cy="490" r="7" fill="#000"/>
+<rect x="580" y="120" width="260" height="90" rx="8" fill="#fffbe6" stroke="#000" stroke-width="3"/>
+<text x="710.0" y="150" font-size="21" font-weight="bold" text-anchor="middle" fill="#000">Voltage INA226</text>
+<text x="710.0" y="174" font-size="16" font-weight="normal" text-anchor="middle" fill="#000">up to 36 V (12/24 V)</text>
+<text x="623" y="202" font-size="15" font-weight="bold" text-anchor="middle" fill="#000">VCC</text>
+<text x="667" y="202" font-size="15" font-weight="bold" text-anchor="middle" fill="#000">GND</text>
+<text x="710" y="202" font-size="15" font-weight="bold" text-anchor="middle" fill="#000">SDA</text>
+<text x="753" y="202" font-size="15" font-weight="bold" text-anchor="middle" fill="#000">SCL</text>
+<text x="797" y="202" font-size="15" font-weight="bold" text-anchor="middle" fill="#000">VBUS</text>
+<line x1="623" y1="210" x2="623" y2="340" stroke="#d40000" stroke-width="4" stroke-linecap="round"/>
+<circle cx="623" cy="340" r="7" fill="#000"/>
+<line x1="667" y1="210" x2="667" y2="850" stroke="#000000" stroke-width="4" stroke-linecap="round"/>
+<circle cx="667" cy="850" r="7" fill="#000"/>
+<line x1="710" y1="210" x2="710" y2="440" stroke="#0050d0" stroke-width="4" stroke-linecap="round"/>
+<circle cx="710" cy="440" r="7" fill="#000"/>
+<line x1="753" y1="210" x2="753" y2="490" stroke="#a87800" stroke-width="4" stroke-linecap="round"/>
+<circle cx="753" cy="490" r="7" fill="#000"/>
+<line x1="797" y1="210" x2="797" y2="218.0" stroke="#d40000" stroke-width="4" stroke-linecap="round"/>
+<line x1="797" y1="262.0" x2="797" y2="270" stroke="#d40000" stroke-width="4" stroke-linecap="round"/>
+<rect x="786" y="218.0" width="22" height="44" rx="2" fill="#fff" stroke="#000" stroke-width="3"/>
+<text x="815" y="246.0" font-size="17" font-weight="bold" text-anchor="start" fill="#000"></text>
+<text x="813" y="244" font-size="17" font-weight="bold" text-anchor="start" fill="#000">1 kΩ</text>
+<polygon points="797,268 788,286 806,286" fill="#d40000"/>
+<text x="811" y="300" font-size="16" font-weight="bold" text-anchor="start" fill="#d40000">to battery +</text>
+<text x="811" y="320" font-size="16" font-weight="bold" text-anchor="start" fill="#d40000">12/24 V only</text>
+<rect x="880" y="120" width="200" height="90" rx="8" fill="#fffbe6" stroke="#000" stroke-width="3"/>
+<text x="980.0" y="150" font-size="21" font-weight="bold" text-anchor="middle" fill="#000">Humidity</text>
+<text x="980.0" y="174" font-size="16" font-weight="normal" text-anchor="middle" fill="#000">SHT31 / SHT4x (optional)</text>
+<text x="920" y="202" font-size="15" font-weight="bold" text-anchor="middle" fill="#000">VCC</text>
+<text x="960" y="202" font-size="15" font-weight="bold" text-anchor="middle" fill="#000">GND</text>
+<text x="1000" y="202" font-size="15" font-weight="bold" text-anchor="middle" fill="#000">SDA</text>
+<text x="1040" y="202" font-size="15" font-weight="bold" text-anchor="middle" fill="#000">SCL</text>
+<line x1="920" y1="210" x2="920" y2="340" stroke="#d40000" stroke-width="4" stroke-linecap="round"/>
+<circle cx="920" cy="340" r="7" fill="#000"/>
+<line x1="960" y1="210" x2="960" y2="850" stroke="#000000" stroke-width="4" stroke-linecap="round"/>
+<circle cx="960" cy="850" r="7" fill="#000"/>
+<line x1="1000" y1="210" x2="1000" y2="440" stroke="#0050d0" stroke-width="4" stroke-linecap="round"/>
+<circle cx="1000" cy="440" r="7" fill="#000"/>
+<line x1="1040" y1="210" x2="1040" y2="490" stroke="#a87800" stroke-width="4" stroke-linecap="round"/>
+<circle cx="1040" cy="490" r="7" fill="#000"/>
+<rect x="1110" y="120" width="190" height="90" rx="8" fill="#fffbe6" stroke="#000" stroke-width="3"/>
+<text x="1205.0" y="150" font-size="21" font-weight="bold" text-anchor="middle" fill="#000">Temperature</text>
+<text x="1205.0" y="174" font-size="16" font-weight="normal" text-anchor="middle" fill="#000">DS18B20 (optional)</text>
+<text x="1158" y="202" font-size="15" font-weight="bold" text-anchor="middle" fill="#000">red</text>
+<text x="1205" y="202" font-size="15" font-weight="bold" text-anchor="middle" fill="#000">yel</text>
+<text x="1252" y="202" font-size="15" font-weight="bold" text-anchor="middle" fill="#000">blk</text>
+<line x1="1158" y1="210" x2="1158" y2="340" stroke="#d40000" stroke-width="4" stroke-linecap="round"/>
+<circle cx="1158" cy="340" r="7" fill="#000"/>
+<line x1="1205" y1="210" x2="1205" y2="540" stroke="#c8a000" stroke-width="4" stroke-linecap="round"/>
+<circle cx="1205" cy="540" r="7" fill="#000"/>
+<line x1="1252" y1="210" x2="1252" y2="850" stroke="#000" stroke-width="4" stroke-linecap="round"/>
+<circle cx="1252" cy="850" r="7" fill="#000"/>
+<circle cx="1158" cy="260" r="7" fill="#000"/>
+<circle cx="1205" cy="260" r="7" fill="#000"/>
+<line x1="1158" y1="260" x2="1157.5" y2="260" stroke="#000" stroke-width="4" stroke-linecap="round"/>
+<line x1="1205.5" y1="260" x2="1205" y2="260" stroke="#000" stroke-width="4" stroke-linecap="round"/>
+<rect x="1157.5" y="250" width="48" height="20" rx="2" fill="#fff" stroke="#000" stroke-width="3"/>
+<text x="1181.5" y="244" font-size="17" font-weight="bold" text-anchor="middle" fill="#000"></text>
+<text x="1215" y="292" font-size="17" font-weight="bold" text-anchor="start" fill="#000">4.7 kΩ</text>
+<rect x="1330" y="120" width="400" height="90" rx="8" fill="#fffbe6" stroke="#000" stroke-width="3"/>
+<text x="1530.0" y="150" font-size="21" font-weight="bold" text-anchor="middle" fill="#000">Current sensor HSTS016L</text>
+<text x="1530.0" y="174" font-size="16" font-weight="normal" text-anchor="middle" fill="#000">50 A, 5 V version (around ONE pump wire)</text>
+<text x="1410" y="202" font-size="15" font-weight="bold" text-anchor="middle" fill="#000">red</text>
+<text x="1490" y="202" font-size="15" font-weight="bold" text-anchor="middle" fill="#000">black</text>
+<text x="1570" y="202" font-size="15" font-weight="bold" text-anchor="middle" fill="#000">yellow</text>
+<text x="1650" y="202" font-size="15" font-weight="bold" text-anchor="middle" fill="#000">white</text>
+<line x1="1410" y1="210" x2="1410" y2="390" stroke="#d40000" stroke-width="4" stroke-linecap="round"/>
+<circle cx="1410" cy="390" r="7" fill="#000"/>
+<line x1="1490" y1="210" x2="1490" y2="850" stroke="#000" stroke-width="4" stroke-linecap="round"/>
+<circle cx="1490" cy="850" r="7" fill="#000"/>
+<line x1="1570" y1="210" x2="1570" y2="214.0" stroke="#c8a000" stroke-width="4" stroke-linecap="round"/>
+<line x1="1570" y1="258.0" x2="1570" y2="262" stroke="#c8a000" stroke-width="4" stroke-linecap="round"/>
+<rect x="1559" y="214.0" width="22" height="44" rx="2" fill="#fff" stroke="#000" stroke-width="3"/>
+<text x="1588" y="242.0" font-size="17" font-weight="bold" text-anchor="start" fill="#000">10 kΩ</text>
+<line x1="1570" y1="262" x2="1570" y2="590" stroke="#c8a000" stroke-width="4" stroke-linecap="round"/>
+<circle cx="1570" cy="590" r="7" fill="#000"/>
+<circle cx="1570" cy="276" r="7" fill="#000"/>
+<circle cx="1490" cy="276" r="7" fill="#000"/>
+<line x1="1490" y1="276" x2="1506.0" y2="276" stroke="#000" stroke-width="4" stroke-linecap="round"/>
+<line x1="1554.0" y1="276" x2="1570" y2="276" stroke="#000" stroke-width="4" stroke-linecap="round"/>
+<rect x="1506.0" y="266" width="48" height="20" rx="2" fill="#fff" stroke="#000" stroke-width="3"/>
+<text x="1530.0" y="260" font-size="17" font-weight="bold" text-anchor="middle" fill="#000"></text>
+<text x="1478" y="282" font-size="17" font-weight="bold" text-anchor="end" fill="#000">10 kΩ</text>
+<circle cx="1570" cy="312" r="7" fill="#000"/>
+<circle cx="1490" cy="312" r="7" fill="#000"/>
+<line x1="1490" y1="312" x2="1524.0" y2="312" stroke="#000" stroke-width="4" stroke-linecap="round"/>
+<line x1="1536.0" y1="312" x2="1570" y2="312" stroke="#000" stroke-width="4" stroke-linecap="round"/>
+<line x1="1524.0" y1="298" x2="1524.0" y2="326" stroke="#000" stroke-width="4" stroke-linecap="round"/>
+<line x1="1536.0" y1="298" x2="1536.0" y2="326" stroke="#000" stroke-width="4" stroke-linecap="round"/>
+<text x="1530.0" y="346" font-size="17" font-weight="bold" text-anchor="middle" fill="#000"></text>
+<text x="1530.0" y="338" font-size="1" font-weight="normal" text-anchor="start" fill="#000"></text>
+<text x="1478" y="318" font-size="15" font-weight="bold" text-anchor="end" fill="#000">100 nF (optional)</text>
+<polyline points="1650,210 1650,246" fill="none" stroke="#000" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1650,210 1650,246" fill="none" stroke="#fff" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<line x1="1640" y1="236" x2="1660" y2="256" stroke="#000" stroke-width="4" stroke-linecap="round"/>
+<line x1="1640" y1="256" x2="1660" y2="236" stroke="#000" stroke-width="4" stroke-linecap="round"/>
+<text x="1668" y="236" font-size="16" font-weight="bold" text-anchor="start" fill="#000">white (Vref):</text>
+<text x="1668" y="256" font-size="16" font-weight="bold" text-anchor="start" fill="#d40000">NOT connected</text>
+<rect x="1740" y="930" width="345" height="175" rx="8" fill="#e8f4ff" stroke="#000" stroke-width="3"/>
+<text x="1752" y="958" font-size="21" font-weight="bold" text-anchor="start" fill="#000">Bilge water sensor</text>
+<text x="1752" y="982" font-size="16" font-weight="normal" text-anchor="start" fill="#000">electrodes 1 and 2</text>
+<rect x="1951" y="1010" width="18" height="75" fill="#9aa4ad" stroke="#000" stroke-width="2"/>
+<text x="1944" y="1070" font-size="20" font-weight="bold" text-anchor="end" fill="#000">1</text>
+<rect x="2031" y="1010" width="18" height="75" fill="#9aa4ad" stroke="#000" stroke-width="2"/>
+<text x="2024" y="1070" font-size="20" font-weight="bold" text-anchor="end" fill="#000">2</text>
+<polyline points="1960,1010 1960,900 1880,900" fill="none" stroke="#007c80" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1880" cy="900" r="7" fill="#000"/>
+<text x="1890" y="920" font-size="18" font-weight="bold" text-anchor="start" fill="#000">N</text>
+<line x1="1880" y1="900" x2="1880" y2="748.0" stroke="#007c80" stroke-width="4" stroke-linecap="round"/>
+<line x1="1880" y1="792.0" x2="1880" y2="640" stroke="#007c80" stroke-width="4" stroke-linecap="round"/>
+<rect x="1869" y="748.0" width="22" height="44" rx="2" fill="#fff" stroke="#000" stroke-width="3"/>
+<text x="1898" y="776.0" font-size="17" font-weight="bold" text-anchor="start" fill="#000">10 kΩ</text>
+<circle cx="1880" cy="640" r="7" fill="#000"/>
+<polyline points="1880,900 1790,900" fill="none" stroke="#8b4513" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<line x1="1790" y1="900" x2="1790" y2="773.0" stroke="#8b4513" stroke-width="4" stroke-linecap="round"/>
+<line x1="1790" y1="817.0" x2="1790" y2="690" stroke="#8b4513" stroke-width="4" stroke-linecap="round"/>
+<rect x="1779" y="773.0" width="22" height="44" rx="2" fill="#fff" stroke="#000" stroke-width="3"/>
+<text x="1808" y="801.0" font-size="17" font-weight="bold" text-anchor="start" fill="#000">1 kΩ</text>
+<circle cx="1790" cy="690" r="7" fill="#000"/>
+<line x1="2040" y1="1010" x2="2040" y2="853.0" stroke="#c0157a" stroke-width="4" stroke-linecap="round"/>
+<line x1="2040" y1="897.0" x2="2040" y2="740" stroke="#c0157a" stroke-width="4" stroke-linecap="round"/>
+<rect x="2029" y="853.0" width="22" height="44" rx="2" fill="#fff" stroke="#000" stroke-width="3"/>
+<text x="2058" y="881.0" font-size="17" font-weight="bold" text-anchor="start" fill="#000">1 kΩ</text>
+<circle cx="2040" cy="740" r="7" fill="#000"/>
+<rect x="20" y="920" width="1000" height="185" rx="8" fill="#fff0f0" stroke="#000" stroke-width="3"/>
+<text x="372" y="948" font-size="19" font-weight="bold" text-anchor="start" fill="#000">Power on the boat (test on the bench with USB only first)</text>
+<rect x="40" y="965" width="210" height="80" rx="6" fill="#fff" stroke="#000" stroke-width="3"/>
+<text x="130" y="992" font-size="17" font-weight="bold" text-anchor="middle" fill="#000">Step-down</text>
+<text x="130" y="1013" font-size="17" font-weight="bold" text-anchor="middle" fill="#000">converter</text>
+<text x="240" y="991" font-size="13" font-weight="bold" text-anchor="end" fill="#e06a00">OUT+</text>
+<text x="240" y="1031" font-size="13" font-weight="bold" text-anchor="end" fill="#000">OUT−</text>
+<text x="52" y="1036" font-size="14" font-weight="bold" text-anchor="start" fill="#000">IN−  IN+</text>
+<polyline points="250,985 312,985 312,390" fill="none" stroke="#e06a00" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="312" cy="390" r="7" fill="#000"/>
+<polyline points="250,1025 345,1025 345,850" fill="none" stroke="#000" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="345" cy="850" r="7" fill="#000"/>
+<text x="320" y="905" font-size="16" font-weight="bold" text-anchor="start" fill="#e06a00">5 V</text>
+<text x="353" y="880" font-size="16" font-weight="bold" text-anchor="start" fill="#000">GND</text>
+<polyline points="70,1045 70,1095 720,1095 720,1060" fill="none" stroke="#000" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="110,1045 110,1078 545,1078" fill="none" stroke="#d40000" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="545" y="1066" width="60" height="24" rx="12" fill="#fff" stroke="#000" stroke-width="3"/>
+<text x="575" y="1084" font-size="16" font-weight="bold" text-anchor="middle" fill="#000">1 A</text>
+<text x="575" y="1058" font-size="16" font-weight="bold" text-anchor="middle" fill="#000">fuse</text>
+<text x="372" y="986" font-size="15" font-weight="bold" text-anchor="start" fill="#b00000">Fuse 1 A, close to battery +</text>
+<text x="372" y="1006" font-size="15" font-weight="bold" text-anchor="start" fill="#b00000">DC rating ≥ 32 V (12/24 V)</text>
+<text x="372" y="1026" font-size="15" font-weight="bold" text-anchor="start" fill="#b00000">≥ 60 V DC on 48 V systems</text>
+<polyline points="605,1078 650,1078 650,1060" fill="none" stroke="#d40000" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="620" y="975" width="140" height="85" rx="6" fill="#fff" stroke="#000" stroke-width="3"/>
+<text x="690" y="1005" font-size="18" font-weight="bold" text-anchor="middle" fill="#000">Battery</text>
+<text x="690" y="1028" font-size="16" font-weight="normal" text-anchor="middle" fill="#000">12–48 V DC</text>
+<text x="650" y="1052" font-size="22" font-weight="bold" text-anchor="middle" fill="#d40000">+</text>
+<text x="720" y="1052" font-size="22" font-weight="bold" text-anchor="middle" fill="#000">−</text>
+<text x="780" y="985" font-size="15" font-weight="bold" text-anchor="start" fill="#d40000">After the fuse:</text>
+<text x="780" y="1004" font-size="15" font-weight="bold" text-anchor="start" fill="#d40000">1 kΩ → INA226 VBUS</text>
+<text x="780" y="1023" font-size="15" font-weight="bold" text-anchor="start" fill="#d40000">(12/24 V only,</text>
+<text x="780" y="1042" font-size="15" font-weight="bold" text-anchor="start" fill="#d40000">never on 48 V;</text>
+<text x="780" y="1061" font-size="15" font-weight="bold" text-anchor="start" fill="#d40000">24 V: + TVS SMBJ30A</text>
+<text x="780" y="1080" font-size="15" font-weight="bold" text-anchor="start" fill="#d40000">VBUS → GND)</text>
+<text x="30" y="1137" font-size="17" font-weight="bold" text-anchor="start" fill="#b00000">Never 5 V or battery voltage straight on a numbered pin. Current sensor around ONE pump wire. No USB while powered from the converter.</text>
+<text x="30" y="1164" font-size="17" font-weight="bold" text-anchor="start" fill="#b00000">Check polarity with a multimeter before connecting (battery voltage without a minus sign). Use a converter with reverse-polarity protection or a Schottky diode (see the guide).</text>
+</svg>

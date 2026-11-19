@@ -1,0 +1,1214 @@
+// Server sync (core/sync_client) against a fake server: registration, batches, retries,
+// broken connections, ack handling, claim and unlink.
+#include <cstring>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "core/cred_store.h"
+#include "core/event_log.h"
+#include "core/sync_client.h"
+#include "mem_kv_store.h"
+#include "mem_seg_store.h"
+#include "test.h"
+
+using namespace ysync;
+using ylog::EventLog;
+using ylog::LogEventInput;
+using ylog::LogRecord;
+
+namespace {
+
+uint32_t g_seed = 7;
+void rnd(uint8_t* b, size_t n) {
+  for (size_t i = 0; i < n; ++i) {
+    g_seed = g_seed * 1103515245u + 12345u;
+    b[i] = (uint8_t)(g_seed >> 16);
+  }
+}
+uint32_t rnd32() {
+  uint8_t b[4];
+  rnd(b, 4);
+  return (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
+}
+
+std::vector<std::pair<uint8_t, int32_t>> g_events;
+void onEvent(uint8_t t, int32_t v) { g_events.push_back({t, v}); }
+size_t countEvents(uint8_t t) {
+  size_t n = 0;
+  for (auto& e : g_events) n += e.first == t;
+  return n;
+}
+
+std::vector<uint8_t> unb64(const std::string& s) {
+  auto val = [](char c) -> int {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    return c == '+' ? 62 : c == '/' ? 63 : -1;
+  };
+  std::vector<uint8_t> out;
+  uint32_t acc = 0;
+  int bits = 0;
+  for (char c : s) {
+    int v = val(c);
+    if (v < 0) continue;
+    acc = acc << 6 | (uint32_t)v;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push_back((uint8_t)(acc >> bits));
+    }
+  }
+  return out;
+}
+
+// Server double: follows the server contract v1 (docs/SERVER_API.md).
+struct FakeServer : Transport {
+  struct Dev {
+    std::string key;
+    bool linked = false;  // the owner pressed "Connect this yacht"
+    std::set<uint32_t> seqs;
+    uint32_t epoch = 0;
+    int emails = 0;
+    std::string pendingEmail;  // link e-mail sent, not confirmed yet
+    uint32_t sentAt = 0;
+  };
+  bool newFields = true;   // heartbeat with linked / claim_pending (contract update)
+  bool mailFails = false;  // 503 mail_failed
+  // 403 {"detail":...} (D102): on every request with the key / on claim only; "" = off. Body as given.
+  std::string deny403, claim403;
+  int claimStatus = 0;     // != 0: claim answers this status with claimBody
+  std::string claimBody;
+  std::map<std::string, Dev> devs;
+  int down = 0;            // != 0: requests fail with this status (-1 = no connection)
+  bool loseAnswer = false; // store the batch but the answer never arrives (connection broken)
+  std::vector<std::string> paths, bodies, ids, keys;
+  size_t batches = 0, maxBatch = 0, duplicates = 0;
+  uint32_t now = 1762862400;
+
+  static std::string mask(const std::string& e) {
+    char m[80];
+    maskEmail(e.c_str(), m, sizeof(m));
+    return m;
+  }
+  static std::string field(const std::string& j, const char* k) {
+    std::string v;
+    jsonString(j, k, v);
+    return v;
+  }
+
+  HttpResult post(const char* path, const char* deviceId, const char* key, const std::string& json) override {
+    paths.push_back(path);
+    bodies.push_back(json);
+    ids.push_back(deviceId);
+    keys.push_back(key);
+    HttpResult r;
+    if (down) {
+      r.status = down;
+      return r;
+    }
+    if (!strcmp(path, "/api/v1/device/register")) {
+      std::string id = field(json, "device_id"), k = field(json, "key");
+      if (id.empty() || k.size() != 64 || field(json, "fw").empty()) {
+        r.status = 400;
+        return r;
+      }
+      auto it = devs.find(id);
+      if (it == devs.end()) {
+        devs[id].key = k;
+        r.status = 200;
+        r.body = "{\"status\":\"registered\"}";
+      } else if (it->second.key == k) {
+        r.status = 200;
+        r.body = "{\"status\":\"known\"}";
+      } else if (it->second.linked) {
+        r.status = 409;
+        r.body = "{\"error\":\"linked\"}";
+      } else {
+        it->second.key = k;
+        r.status = 200;
+        r.body = "{\"status\":\"registered\"}";
+      }
+      return r;
+    }
+    auto it = devs.find(deviceId);
+    if (it == devs.end() || it->second.key != key) {
+      r.status = 401;
+      return r;
+    }
+    Dev& d = it->second;
+    bool isClaim = !strcmp(path, "/api/v1/device/claim");
+    if (!deny403.empty() || (isClaim && !claim403.empty())) {
+      r.status = 403;
+      r.body = deny403.empty() ? claim403 : deny403;
+      return r;
+    }
+    if (isClaim && claimStatus) {
+      r.status = claimStatus;
+      r.body = claimBody;
+      return r;
+    }
+    if (!strcmp(path, "/api/v1/device/log")) {
+      uint32_t epoch = 0;
+      jsonU32(json, "epoch", epoch);
+      std::vector<uint8_t> raw = unb64(field(json, "records"));
+      size_t count = raw.size() / 32;
+      if (raw.empty() || raw.size() % 32 || count > 200) {
+        r.status = 400;
+        return r;
+      }
+      if (epoch != d.epoch) {
+        d.epoch = epoch;
+        d.seqs.clear();
+      }
+      for (size_t i = 0; i < count; ++i) {
+        LogRecord rec;
+        if (ylog::unpackRecord(&raw[i * 32], rec) != ylog::Unpack::Ok) {
+          r.status = 400;
+          return r;
+        }
+        if (!d.seqs.insert(rec.seq).second) ++duplicates;
+      }
+      ++batches;
+      if (count > maxBatch) maxBatch = count;
+      if (loseAnswer) {
+        loseAnswer = false;
+        r.status = -1;
+        return r;
+      }
+      r.status = 200;
+      r.body = "{\"ack_seq\":" + std::to_string(*d.seqs.rbegin()) + "}";
+      return r;
+    }
+    if (!strcmp(path, "/api/v1/device/heartbeat")) {
+      uint32_t v;
+      if (field(json, "fw").empty() || !jsonU32(json, "uptime_s", v) || json.find("\"rssi\":") == std::string::npos ||
+          !jsonU32(json, "log_used_pct", v) || !jsonU32(json, "time_trust", v)) {
+        r.status = 400;
+        return r;
+      }
+      r.status = 200;
+      r.body = "{\"server_time_utc\":" + std::to_string(now);
+      if (newFields) {
+        std::string m = mask(d.pendingEmail);
+        r.body += std::string(",\"linked\":") + (d.linked ? "true" : "false") + ",\"email_masked\":\"" +
+                  (d.linked ? m : "") + "\",\"claim_pending\":" + (!d.linked && !d.pendingEmail.empty() ? "true" : "false") +
+                  ",\"claim_email_masked\":\"" + (d.linked ? "" : m) + "\"";
+      }
+      r.body += "}";
+      return r;
+    }
+    if (!strcmp(path, "/api/v1/device/claim")) {
+      std::string e = field(json, "email");
+      bool resend = false;
+      jsonBool(json, "resend", resend);
+      if (e.empty()) {
+        r.status = 400;
+        return r;
+      }
+      if (resend && now < d.sentAt + 600) {
+        r.status = 429;
+        r.body = "{\"status\":\"limit\",\"retry_after_s\":" + std::to_string(d.sentAt + 600 - now) + "}";
+        return r;
+      }
+      if (d.emails >= 3) {
+        r.status = 429;
+        r.body = "{\"status\":\"limit\",\"retry_after_s\":3600}";
+        return r;
+      }
+      if (mailFails) {
+        r.status = 503;
+        r.body = "{\"status\":\"mail_failed\"}";
+        return r;
+      }
+      bool already = !resend && e == d.pendingEmail && now < d.sentAt + 600;
+      if (!already) {
+        ++d.emails;
+        d.sentAt = now;
+      }
+      d.pendingEmail = e;
+      r.status = 200;
+      r.body = "{\"status\":\"email_sent\",\"sent_at\":" + std::to_string(d.sentAt) + ",\"email_masked\":\"" + mask(e) +
+               "\",\"already_sent\":" + (already ? "true" : "false") + "}";
+      return r;
+    }
+    r.status = 404;
+    return r;
+  }
+  size_t count(const char* p) const {
+    size_t n = 0;
+    for (auto& s : paths) n += s == p;
+    return n;
+  }
+};
+
+struct EventLogSource : LogSource {
+  EventLog& log;
+  explicit EventLogSource(EventLog& l) : log(l) {}
+  uint32_t epoch() override { return log.epoch(); }
+  uint32_t sentSeq() override { return log.stats().sentSeq; }
+  uint32_t unsent() override { return log.stats().unsent; }
+  uint8_t usedPct() override { return 7; }
+  size_t read(uint32_t after, size_t max, uint8_t* out, uint32_t& first, uint32_t& last) override {
+    struct C {
+      uint8_t* out;
+      size_t n, max;
+      uint32_t first, last;
+    } c{out, 0, max, 0, 0};
+    log.forEach(after + 1, [](const LogRecord& r, void* p) {
+      C& c = *static_cast<C*>(p);
+      ylog::packRecord(r, c.out + c.n * 32);
+      if (!c.n) c.first = r.seq;
+      c.last = r.seq;
+      return ++c.n < c.max;
+    }, &c);
+    first = c.first;
+    last = c.last;
+    return c.n;
+  }
+  bool markSent(uint32_t s) override { return log.markSent(s); }
+};
+
+ylog::Stamp stampNow() { return ylog::Stamp{1700000000u, 2, 10}; }
+
+struct Rig {
+  MemKvStore kv, secKv;
+  MemSegStore seg{64 * 1024 * 40};
+  ycred::CredStore creds{secKv};
+  EventLog log{seg, kv};
+  EventLogSource src{log};
+  FakeServer srv;
+  SyncClient cli;
+  uint64_t now = 1000;
+
+  Rig() {
+    g_events.clear();
+    creds.begin();
+    ylog::LogConfig c;
+    c.deviceId = 1;
+    c.bootId = 1;
+    c.random32 = rnd32;
+    c.clock = stampNow;
+    log.begin(c);
+    begin();
+  }
+  void begin() {
+    Deps d;
+    d.kv = &kv;
+    d.creds = &creds;
+    d.http = &srv;
+    d.log = &src;
+    d.random = rnd;
+    d.event = onEvent;
+    d.deviceId = "YM-A1B2C3D4E5F6";  // as printed by the firmware; sent in lower case
+    d.fw = "3.2.0";
+    d.sensors = sensorsFn;
+    CHECK(cli.begin(d));
+  }
+  void (*sensorsFn)(SensorSnapshot&) = nullptr;
+  void add(size_t n) {
+    for (size_t i = 0; i < n; ++i)
+      log.append(LogEventInput::make(ylog::EV_VALUE, 0, 0x11).measurement((int32_t)i, 1, 1), stampNow());
+    log.flush();
+  }
+  LinkInput good() {
+    LinkInput in;
+    in.staConnected = true;
+    in.rssi = -60;
+    in.internet = true;
+    in.timeTrust = 2;
+    in.utc = 1700000000u + (uint32_t)(now / 1000);
+    return in;
+  }
+  // Advance time in 1 s steps with the given link, counting requests.
+  size_t run(uint32_t seconds, LinkInput in) {
+    size_t ops = 0;
+    for (uint32_t i = 0; i < seconds; ++i) {
+      now += 1000;
+      in.utc = 1700000000u + (uint32_t)(now / 1000);
+      if (cli.tick(now, in) != Op::None) ++ops;
+    }
+    return ops;
+  }
+  size_t run(uint32_t seconds) { return run(seconds, good()); }
+  FakeServer::Dev& dev() { return srv.devs["YM-a1b2c3d4e5f6"]; }
+};
+
+}  // namespace
+
+TEST(sync_helpers) {
+  CHECK(base64((const uint8_t*)"", 0) == "");
+  CHECK(base64((const uint8_t*)"f", 1) == "Zg==");
+  CHECK(base64((const uint8_t*)"fo", 2) == "Zm8=");
+  CHECK(base64((const uint8_t*)"foo", 3) == "Zm9v");
+  CHECK(base64((const uint8_t*)"foobar", 6) == "Zm9vYmFy");
+  CHECK(validEmail("owner@example.com"));
+  CHECK(validEmail("a.b+yacht@mail.example.org"));
+  CHECK(!validEmail("owner@example"));
+  CHECK(!validEmail("@example.com"));
+  CHECK(!validEmail("a@@example.com"));
+  CHECK(!validEmail("a b@example.com"));
+  CHECK(!validEmail("a\"@example.com"));
+  CHECK(!validEmail("a@ex..com"));
+  CHECK(!validEmail("a@example.com."));
+  char m[40];
+  maskEmail("john@example.com", m, sizeof(m));
+  CHECK(!strcmp(m, "j***@example.com"));
+  std::string s;
+  uint32_t v = 0;
+  CHECK(jsonString("{\"a\" : \"x\\\"y\\u0041\"}", "a", s) && s == "x\"yA");
+  CHECK(jsonU32("{\"ack_seq\": 4294967295}", "ack_seq", v) && v == 4294967295u);
+  CHECK(!jsonU32("{\"ack_seq\": 4294967296}", "ack_seq", v));
+  CHECK(!jsonU32("{\"ack_seq\":\"5\"}", "ack_seq", v));
+  CHECK(jsonString("{\"x\":\"claim\",\"claim\":\"linked\"}", "claim", s) && s == "linked");  // key, not a value
+}
+
+TEST(sync_key_created_once_and_kept) {
+  Rig r;
+  CHECK(!strcmp(r.cli.status(r.now).deviceId, "YM-a1b2c3d4e5f6"));
+  char key1[80], key2[80];
+  CHECK(r.creds.get(ycred::CRED_SERVER_TOKEN, key1, sizeof(key1)));
+  CHECK_EQ(strlen(key1), kKeyHexLen);
+  r.begin();  // restart
+  r.creds.get(ycred::CRED_SERVER_TOKEN, key2, sizeof(key2));
+  CHECK(!strcmp(key1, key2));
+  r.creds.factoryReset();  // factory reset keeps the key
+  SyncClient::eraseBinding(r.kv);
+  r.begin();
+  r.creds.get(ycred::CRED_SERVER_TOKEN, key2, sizeof(key2));
+  CHECK(!strcmp(key1, key2));
+  CHECK(r.cli.unlink());  // so does unlink
+  r.creds.get(ycred::CRED_SERVER_TOKEN, key2, sizeof(key2));
+  CHECK(!strcmp(key1, key2));
+  // Leftovers of 3.2.0 before the contract are removed.
+  MemKvStore& kv = r.kv;
+  kv.setStr("ym-cloud", "dev_uid", "9a46ee2b34eb747ca50566c86522f2d6");
+  kv.setU8("ym-cloud", "reg", 1);
+  r.begin();
+  CHECK(!kv.has("ym-cloud", "dev_uid"));
+  CHECK(!kv.has("ym-cloud", "reg"));
+}
+
+TEST(sync_waits_for_trusted_time_and_station) {
+  Rig r;
+  LinkInput in = r.good();
+  in.timeTrust = 0;
+  CHECK_EQ(r.run(120, in), 0u);
+  in = r.good();
+  in.staConnected = false;
+  CHECK_EQ(r.run(120, in), 0u);
+  in = r.good();
+  in.internet = false;
+  CHECK_EQ(r.run(120, in), 0u);
+  CHECK(r.srv.paths.empty());
+  r.run(1);
+  CHECK_EQ(r.srv.count("/api/v1/device/register"), 1u);
+  CHECK(r.cli.status(r.now).registered);
+}
+
+TEST(sync_request_bodies_and_headers_follow_the_contract) {
+  Rig r;
+  r.add(3);
+  r.run(62);
+  CHECK_EQ(r.srv.paths.size(), 3u);  // register, log, heartbeat
+  char key[80];
+  r.creds.get(ycred::CRED_SERVER_TOKEN, key, sizeof(key));
+  CHECK(r.srv.paths[0] == "/api/v1/device/register");
+  CHECK(r.srv.bodies[0] == std::string("{\"device_id\":\"YM-a1b2c3d4e5f6\",\"key\":\"") + key + "\",\"fw\":\"3.2.0\"}");
+  CHECK(r.srv.keys[0].empty());  // registration without the key header
+  CHECK(r.srv.paths[1] == "/api/v1/device/log");
+  CHECK(r.srv.bodies[1].rfind("{\"epoch\":" + std::to_string(r.log.epoch()) + ",\"records\":\"", 0) == 0);
+  CHECK(r.srv.ids[1] == "YM-a1b2c3d4e5f6" && r.srv.keys[1] == key);
+  CHECK(r.srv.paths[2] == "/api/v1/device/heartbeat");
+  CHECK(r.srv.bodies[2].find("\"log_used_pct\":7") != std::string::npos);
+  CHECK(r.srv.bodies[2].find("\"time_trust\":2") != std::string::npos);
+  CHECK(r.srv.bodies[2].find("\"rssi\":-60") != std::string::npos);
+  CHECK_EQ(r.cli.status(r.now).serverTimeUtc, r.srv.now);
+  // Next run: the same key is "known".
+  r.begin();
+  r.run(1);
+  CHECK_EQ(r.srv.count("/api/v1/device/register"), 2u);
+  CHECK(r.cli.status(r.now).registered);
+}
+
+TEST(sync_registers_then_sends_batches_after_a_minute_of_good_signal) {
+  Rig r;
+  r.add(450);
+  r.run(1);  // registration does not wait for the good-link minute
+  CHECK_EQ(r.srv.count("/api/v1/device/register"), 1u);
+  r.run(50);
+  CHECK_EQ(r.srv.batches, 0u);  // signal good for less than a minute
+  r.run(15);
+  CHECK_EQ(r.srv.batches, 3u);  // 200 + 200 + 50
+  CHECK_EQ(r.srv.maxBatch, kBatchMax);
+  CHECK_EQ(r.dev().seqs.size(), r.log.nextSeq() - 1);
+  CHECK_EQ(r.log.stats().unsent, 0u);
+  CHECK_EQ(r.log.stats().sentSeq, r.log.nextSeq() - 1);
+  CHECK_EQ(countEvents(ylog::EV_SERVER_CONNECTED), 1u);
+  CHECK(r.cli.status(r.now).lastSendUtc != 0);
+}
+
+TEST(sync_weak_signal_blocks_batches) {
+  Rig r;
+  r.add(10);
+  LinkInput in = r.good();
+  in.rssi = -76;
+  r.run(300, in);
+  CHECK_EQ(r.srv.batches, 0u);
+  for (int i = 0; i < 5; ++i) {  // signal dips break the minute
+    r.run(40);
+    r.run(1, in);
+  }
+  CHECK_EQ(r.srv.batches, 0u);
+  r.run(61);
+  CHECK_EQ(r.srv.batches, 1u);
+}
+
+TEST(sync_heartbeat_every_five_minutes) {
+  Rig r;
+  r.run(61);
+  CHECK_EQ(r.srv.count("/api/v1/device/heartbeat"), 1u);
+  r.run(299);
+  CHECK_EQ(r.srv.count("/api/v1/device/heartbeat"), 1u);
+  r.run(2);
+  CHECK_EQ(r.srv.count("/api/v1/device/heartbeat"), 2u);
+  r.run(600);
+  CHECK_EQ(r.srv.count("/api/v1/device/heartbeat"), 4u);
+}
+
+TEST(sync_retries_back_off_1_2_4_to_30_minutes) {
+  Rig r;
+  r.add(5);
+  r.run(61);
+  CHECK_EQ(r.log.stats().unsent, 0u);
+  r.add(5);
+  r.srv.down = 503;
+  std::vector<uint64_t> at;
+  size_t seen = r.srv.paths.size();
+  for (int s = 0; s < 4 * 3600; ++s) {
+    r.run(1);
+    if (r.srv.paths.size() != seen) {
+      seen = r.srv.paths.size();
+      at.push_back(r.now / 1000);
+    }
+  }
+  CHECK(at.size() >= 8);
+  const uint64_t expect[] = {60, 120, 240, 480, 960, 1800, 1800};
+  for (size_t i = 0; i + 1 < at.size() && i < 7; ++i) CHECK_EQ(at[i + 1] - at[i], expect[i]);
+  CHECK_EQ(countEvents(ylog::EV_SERVER_LOST), 1u);
+  CHECK(r.cli.status(r.now).retryInS > 0);
+  CHECK_EQ(r.cli.status(r.now).lastStatus, 503);
+  r.srv.down = 0;  // server back: next retry delivers, back-off resets
+  r.run(1801);
+  CHECK_EQ(r.log.stats().unsent, 0u);
+  CHECK_EQ(countEvents(ylog::EV_SERVER_CONNECTED), 2u);
+  CHECK_EQ(r.cli.status(r.now).retryInS, 0u);
+}
+
+TEST(sync_broken_connection_resends_without_losing_records) {
+  Rig r;
+  r.add(250);
+  r.run(60);  // registered, minute not over yet
+  r.srv.loseAnswer = true;  // first batch stored by the server, answer lost
+  r.run(1);
+  CHECK_EQ(r.srv.batches, 1u);
+  CHECK_EQ(r.log.stats().sentSeq, 0u);  // cursor moves only after an answer
+  r.run(60);
+  r.run(5);
+  CHECK_EQ(r.log.stats().unsent, 0u);
+  CHECK_EQ(r.srv.duplicates, 200u);     // resent; the server keeps each seq once
+  CHECK_EQ(r.dev().seqs.size(), r.log.nextSeq() - 1);
+  r.add(3);
+  LinkInput off = r.good();
+  off.staConnected = false;
+  off.rssi = 0;
+  CHECK_EQ(r.run(600, off), 0u);
+  r.run(59);
+  CHECK_EQ(r.log.stats().unsent, 3u);   // waits for a minute of good signal again
+  r.run(3);
+  CHECK_EQ(r.log.stats().unsent, 0u);
+}
+
+TEST(sync_ack_moves_sent_seq_only_forward_and_within_batch) {
+  struct Liar : FakeServer {
+    uint32_t ackValue = 0;
+    HttpResult post(const char* path, const char* id, const char* key, const std::string& json) override {
+      HttpResult r = FakeServer::post(path, id, key, json);
+      if (!strcmp(path, "/api/v1/device/log") && r.status == 200) r.body = "{\"ack_seq\":" + std::to_string(ackValue) + "}";
+      return r;
+    }
+  };
+  Rig r;
+  Liar liar;
+  Deps d;
+  d.kv = &r.kv;
+  d.creds = &r.creds;
+  d.http = &liar;
+  d.log = &r.src;
+  d.random = rnd;
+  d.event = onEvent;
+  d.deviceId = "YM-A1B2C3D4E5F6";  // as printed by the firmware; sent in lower case
+  d.fw = "3.2.0";
+  SyncClient c;
+  CHECK(c.begin(d));
+  r.add(300);
+  uint64_t now = 0;
+  LinkInput in = r.good();
+  auto step = [&](int s) {
+    for (int i = 0; i < s; ++i) c.tick(now += 1000, in);
+  };
+  liar.ackValue = 100000;  // beyond the batch: clipped to the last record sent
+  step(61);
+  CHECK_EQ(r.log.stats().sentSeq, 200u);
+  liar.ackValue = 150;  // backwards: ignored, counted as a failed request
+  size_t before = liar.batches;
+  step(1);
+  CHECK_EQ(liar.batches, before + 1);
+  CHECK_EQ(r.log.stats().sentSeq, 200u);
+  CHECK(c.status(now).retryInS > 0);
+  liar.ackValue = 250;  // partial ack: the rest goes in the next batch
+  step(61);
+  CHECK_EQ(r.log.stats().sentSeq, 250u);
+}
+
+TEST(sync_new_epoch_after_log_clear) {
+  Rig r;
+  r.add(20);
+  r.run(62);
+  uint32_t e1 = r.log.epoch();
+  CHECK_EQ(r.log.stats().unsent, 0u);
+  r.log.clear();
+  r.add(5);
+  CHECK(r.log.epoch() != e1);
+  r.run(2);
+  CHECK_EQ(r.log.stats().unsent, 0u);
+  CHECK_EQ(r.dev().epoch, r.log.epoch());
+  CHECK_EQ(r.dev().seqs.size(), 6u);  // LOG_CLEARED + 5
+}
+
+// Rig time and the fake server's clock run together (in.utc = 1700000000 + now/1000).
+static void syncClock(Rig& r) { r.srv.now = 1700000000u + (uint32_t)(r.now / 1000); }
+
+static size_t runSynced(Rig& r, uint32_t seconds, LinkInput in) {
+  size_t ops = 0;
+  for (uint32_t i = 0; i < seconds; ++i) {
+    syncClock(r);
+    ops += r.run(1, in);
+  }
+  return ops;
+}
+static size_t runSynced(Rig& r, uint32_t seconds) { return runSynced(r, seconds, r.good()); }
+
+TEST(sync_claim_email_sent_then_heartbeat_at_once) {
+  Rig r;
+  runSynced(r, 1);
+  CHECK(r.cli.requestClaim("bad-email") == ClaimResult::Invalid);
+  CHECK(r.cli.requestClaim("owner@example.com") == ClaimResult::Queued);
+  LinkInput weak = r.good();
+  weak.rssi = -85;  // the owner waits: neither claim nor the heartbeat after it need the good-link minute
+  runSynced(r, 1, weak);
+  Status s = r.cli.status(r.now);
+  CHECK(s.claimResult == ClaimResult::Sent);
+  CHECK(s.claim == Claim::Pending);
+  CHECK(!strcmp(s.email, "o***@example.com"));
+  CHECK_EQ(s.claimSentAt, r.srv.now);
+  CHECK(r.srv.bodies.back() == "{\"email\":\"owner@example.com\"}");
+  size_t hb = r.srv.count("/api/v1/device/heartbeat");
+  runSynced(r, 1, weak);
+  CHECK_EQ(r.srv.count("/api/v1/device/heartbeat"), hb + 1);  // status refreshed right after the button
+  CHECK(r.cli.status(r.now).claim == Claim::Pending);
+  r.begin();  // kept over a restart, with the sending time
+  CHECK(r.cli.status(r.now).claim == Claim::Pending);
+  CHECK_EQ(r.cli.status(r.now).claimSentAt, s.claimSentAt);
+}
+
+TEST(sync_heartbeat_linked_and_removed_on_the_website) {
+  Rig r;
+  runSynced(r, 1);
+  r.cli.requestClaim("owner@example.com");
+  runSynced(r, 2);
+  r.dev().linked = true;  // the owner pressed "Connect this yacht"
+  runSynced(r, 301);
+  Status s = r.cli.status(r.now);
+  CHECK(s.claim == Claim::Linked);
+  CHECK(!strcmp(s.email, "o***@example.com"));
+  r.begin();
+  CHECK(r.cli.status(r.now).claim == Claim::Linked);
+  r.dev().linked = false;  // yacht removed on the website
+  r.dev().pendingEmail.clear();
+  runSynced(r, 301);
+  s = r.cli.status(r.now);
+  CHECK(s.claim == Claim::None);
+  CHECK(s.email[0] == 0 && s.claimSentAt == 0);
+  // Older server without the new fields: the state is left alone.
+  r.cli.requestClaim("owner@example.com");
+  runSynced(r, 2);
+  r.srv.newFields = false;
+  runSynced(r, 301);
+  CHECK(r.cli.status(r.now).claim == Claim::Pending);
+}
+
+TEST(sync_claim_limit_mail_failed_and_resend) {
+  Rig r;
+  runSynced(r, 1);
+  r.srv.mailFails = true;
+  r.cli.requestClaim("owner@example.com");
+  runSynced(r, 1);
+  CHECK(r.cli.status(r.now).claimResult == ClaimResult::MailFailed);
+  CHECK(r.cli.status(r.now).claim == Claim::None);
+  r.srv.mailFails = false;
+  r.cli.requestClaim("owner@example.com");
+  runSynced(r, 1);
+  Status s = r.cli.status(r.now);
+  CHECK(s.claimResult == ClaimResult::Sent);
+  uint32_t first = s.claimSentAt;
+  // Same address again within 10 minutes: the server says already_sent and keeps the first time.
+  runSynced(r, 60);
+  r.cli.requestClaim("owner@example.com");
+  runSynced(r, 1);
+  CHECK(r.cli.status(r.now).claimResult == ClaimResult::Sent);
+  CHECK_EQ(r.cli.status(r.now).claimSentAt, first);
+  // Resend too early: 429 with the time to wait.
+  CHECK(r.cli.requestClaim("", true) == ClaimResult::Queued);  // "" = the last address of this run
+  runSynced(r, 1);
+  s = r.cli.status(r.now);
+  CHECK(s.claimResult == ClaimResult::TooMany);
+  CHECK(s.limitUntil > r.srv.now && s.limitUntil <= first + 600 + 2);
+  CHECK(r.srv.bodies.back() == "{\"email\":\"owner@example.com\",\"resend\":true}");
+  // After 10 minutes the resend goes out.
+  runSynced(r, 600);
+  r.cli.requestClaim("", true);
+  runSynced(r, 1);
+  s = r.cli.status(r.now);
+  CHECK(s.claimResult == ClaimResult::Sent);
+  CHECK(s.claimSentAt > first);
+  CHECK_EQ(s.limitUntil, 0u);
+  // Daily limit (3 e-mails): 429 with retry_after_s.
+  runSynced(r, 601);
+  r.cli.requestClaim("other@example.com");
+  runSynced(r, 1);
+  CHECK(r.cli.status(r.now).claimResult == ClaimResult::Sent);
+  r.cli.requestClaim("third@example.com");
+  runSynced(r, 1);
+  s = r.cli.status(r.now);
+  CHECK(s.claimResult == ClaimResult::TooMany);
+  CHECK(s.limitUntil >= r.srv.now + 3600 && s.limitUntil <= r.srv.now + 3601);  // device clock may be 1 s ahead
+  // Resend with nothing sent in this run (after a restart) is refused locally.
+  r.cli = SyncClient();
+  r.begin();
+  CHECK(r.cli.requestClaim("", true) == ClaimResult::Invalid);
+}
+
+TEST(sync_unlink_is_local_only) {
+  Rig r;
+  runSynced(r, 1);
+  r.cli.requestClaim("owner@example.com");
+  runSynced(r, 2);
+  r.add(10);
+  runSynced(r, 70);
+  uint32_t sent = r.log.stats().sentSeq;
+  size_t reqs = r.srv.paths.size();
+  CHECK(r.cli.unlink());
+  Status s = r.cli.status(r.now);
+  CHECK(s.claim == Claim::None && s.email[0] == 0 && s.registered && s.claimSentAt == 0);
+  CHECK_EQ(r.srv.paths.size(), reqs);
+  CHECK_EQ(r.log.stats().sentSeq, sent);
+  CHECK(!r.kv.has("ym-cloud", "email"));
+  CHECK(!r.kv.has("ym-cloud", "sent_at"));
+}
+
+TEST(sync_register_409_when_linked_with_another_key) {
+  Rig r;
+  r.srv.devs["YM-a1b2c3d4e5f6"].key = std::string(64, 'a');  // registered and linked earlier with another key
+  r.srv.devs["YM-a1b2c3d4e5f6"].linked = true;
+  r.add(5);
+  r.run(1);
+  Status s = r.cli.status(r.now);
+  CHECK(!s.registered && s.conflict);
+  CHECK_EQ(s.lastStatus, 409);
+  r.cli.requestClaim("owner@example.com");  // cannot be sent: registration refused
+  r.run(1);
+  CHECK(r.cli.status(r.now).claimResult == ClaimResult::Conflict);
+  CHECK_EQ(r.srv.count("/api/v1/device/claim"), 0u);
+  CHECK_EQ(r.srv.count("/api/v1/device/log"), 0u);
+  // The owner removes the yacht on the website: next retry registers and sends.
+  r.srv.devs.erase("YM-a1b2c3d4e5f6");
+  r.run(200);
+  s = r.cli.status(r.now);
+  CHECK(s.registered && !s.conflict);
+  CHECK_EQ(r.log.stats().unsent, 0u);
+}
+
+TEST(sync_unknown_key_registers_again) {
+  Rig r;
+  r.run(62);
+  r.srv.devs.erase("YM-a1b2c3d4e5f6");  // server lost the device
+  r.add(1);
+  r.run(1);
+  CHECK(!r.cli.status(r.now).registered);
+  r.run(61);  // back-off, then registration
+  CHECK(r.cli.status(r.now).registered);
+  r.run(2);
+  CHECK_EQ(r.log.stats().unsent, 0u);
+}
+
+TEST(sync_claim_fails_cleanly_without_server) {
+  Rig r;
+  r.srv.down = -1;
+  r.cli.requestClaim("owner@example.com");
+  r.run(1);
+  CHECK(r.cli.status(r.now).claimResult == ClaimResult::Failed);
+  CHECK_EQ(r.cli.status(r.now).lastStatus, -1);
+  r.run(30);
+  CHECK_EQ(r.srv.count("/api/v1/device/claim"), 0u);
+}
+
+// Heartbeat: device_utc (controller time, 0 = none) and time_source (0 none, 1 manual, 2 internet) are added,
+// all other fields stay.
+TEST(sync_heartbeat_device_time_fields) {
+  Rig r;
+  r.run(62);
+  CHECK_EQ(r.srv.count("/api/v1/device/heartbeat"), 1u);
+  std::string hb;
+  for (size_t i = 0; i < r.srv.paths.size(); ++i)
+    if (r.srv.paths[i] == "/api/v1/device/heartbeat") hb = r.srv.bodies[i];
+  uint32_t v = 0;
+  CHECK(jsonU32(hb, "device_utc", v));
+  CHECK(v > 1700000000u && v <= 1700000000u + (uint32_t)(r.now / 1000));
+  CHECK(jsonU32(hb, "time_source", v) && v == 2);
+  std::string s;
+  CHECK(jsonString(hb, "fw", s) && s == "3.2.0");
+  CHECK(jsonU32(hb, "uptime_s", v) && jsonU32(hb, "log_used_pct", v) && jsonU32(hb, "time_trust", v) && v == 2);
+  CHECK(hb.find("\"rssi\":-60") != std::string::npos);
+  // Time set by hand, then a heartbeat with the time not known.
+  for (int k = 0; k < 2; ++k) {
+    Rig m;
+    LinkInput in = m.good();
+    in.timeTrust = 1;
+    for (int i = 0; i < 70; ++i) {
+      m.now += 1000;
+      in.utc = k ? 0 : 1700000000u + (uint32_t)(m.now / 1000);
+      m.cli.tick(m.now, in);
+    }
+    std::string b;
+    for (size_t i = 0; i < m.srv.paths.size(); ++i)
+      if (m.srv.paths[i] == "/api/v1/device/heartbeat") b = m.srv.bodies[i];
+    CHECK(!b.empty());
+    CHECK(jsonU32(b, "time_source", v) && v == (k ? 0u : 1u));
+    CHECK(jsonU32(b, "device_utc", v) && (k ? v == 0 : v > 1700000000u));
+    CHECK(jsonU32(b, "time_trust", v) && v == 1);
+  }
+}
+
+// Heartbeat "sensors" (D80): a snapshot of the current smoothed readings, null for a sensor not connected.
+TEST(sync_heartbeat_sensors_snapshot) {
+  CHECK(milliText(12345, 2) == "12.35");
+  CHECK(milliText(12344, 2) == "12.34");
+  CHECK(milliText(0, 2) == "0.00");
+  CHECK(milliText(-1500, 1) == "-1.5");
+  CHECK(milliText(-40, 1) == "0.0");  // -0.04 rounds to 0.0, no "-0.0"
+  CHECK(milliText(21456, 1) == "21.5");
+  CHECK(milliText(7, 2) == "0.01");
+  SensorSnapshot none;
+  CHECK(sensorsJson(none) == "{\"water\":null,\"pump\":null,\"current_a\":null,\"voltage_v\":null,"
+                             "\"temp_c\":null,\"humidity_pct\":null}");
+  SensorSnapshot all;
+  all.hasWater = true;
+  all.wet = true;
+  all.hasPump = true;
+  all.pumpOn = true;
+  all.hasCurrent = true;
+  all.currentMa = 7480;
+  all.hasVoltage = true;
+  all.voltageMv = 12610;
+  all.hasTemp = true;
+  all.tempMc = -2350;
+  all.hasHumidity = true;
+  all.humidityMilli = 61240;
+  CHECK(sensorsJson(all) == "{\"water\":\"water\",\"pump\":\"on\",\"current_a\":7.48,\"voltage_v\":12.61,"
+                            "\"temp_c\":-2.4,\"humidity_pct\":61.2}");
+  all.wet = false;
+  all.pumpOn = false;
+  CHECK(sensorsJson(all).find("\"water\":\"dry\",\"pump\":\"off\"") != std::string::npos);
+
+  // Without a snapshot source: the object is there, all null; the other fields stay.
+  Rig r;
+  r.run(62);
+  std::string hb;
+  for (size_t i = 0; i < r.srv.paths.size(); ++i)
+    if (r.srv.paths[i] == "/api/v1/device/heartbeat") hb = r.srv.bodies[i];
+  CHECK(hb.find(",\"sensors\":" + sensorsJson(none) + "}") != std::string::npos);
+  uint32_t v = 0;
+  CHECK(jsonU32(hb, "device_utc", v) && jsonU32(hb, "time_source", v) && jsonU32(hb, "time_trust", v));
+  CHECK(jsonU32(hb, "uptime_s", v) && jsonU32(hb, "log_used_pct", v));
+  CHECK(hb.find("\"fw\":\"3.2.0\"") != std::string::npos && hb.find("\"rssi\":-60") != std::string::npos);
+  CHECK_EQ(hb.back(), '}');
+
+  // With a source: read at each heartbeat, current values.
+  static int calls = 0;
+  calls = 0;
+  Rig s;
+  s.sensorsFn = [](SensorSnapshot& o) {
+    ++calls;
+    o.hasVoltage = true;
+    o.voltageMv = 12600 + calls * 100;
+    o.hasPump = true;
+    o.hasCurrent = true;
+    o.currentMa = 30;
+    o.hasWater = true;
+  };
+  s.cli = SyncClient();
+  s.begin();
+  s.run(62);
+  CHECK_EQ(calls, 1);
+  std::string b1;
+  for (size_t i = 0; i < s.srv.paths.size(); ++i)
+    if (s.srv.paths[i] == "/api/v1/device/heartbeat") b1 = s.srv.bodies[i];
+  CHECK(b1.find("\"sensors\":{\"water\":\"dry\",\"pump\":\"off\",\"current_a\":0.03,\"voltage_v\":12.70,"
+                "\"temp_c\":null,\"humidity_pct\":null}") != std::string::npos);
+  s.run(300);
+  CHECK_EQ(calls, 2);
+  std::string b2 = s.srv.bodies.back();
+  CHECK(b2.find("\"voltage_v\":12.80") != std::string::npos);
+}
+
+// ---------- link status on the Cloud screen, fast heartbeat (D87) ----------
+
+static size_t hbIn(Rig& r, uint32_t seconds) {
+  size_t before = r.srv.count("/api/v1/device/heartbeat");
+  runSynced(r, seconds);
+  return r.srv.count("/api/v1/device/heartbeat") - before;
+}
+
+TEST(sync_link_pending_shows_typed_address_and_heartbeat_every_30_s_for_15_min) {
+  Rig r;
+  runSynced(r, 61);  // registered, good signal, first heartbeat
+  CHECK_EQ(r.cli.status(r.now).heartbeatEveryS, 300u);
+  r.cli.requestClaim("Owner.Name@example.com");
+  runSynced(r, 2);  // claim, then a heartbeat at once
+  Status s = r.cli.status(r.now);
+  CHECK(s.claim == Claim::Pending);
+  CHECK(!strcmp(s.sentTo, "Owner.Name@example.com"));  // as typed, RAM only
+  CHECK(!strcmp(s.email, "O***@example.com"));
+  CHECK_EQ(s.heartbeatEveryS, 30u);
+  size_t n = hbIn(r, 300);  // 5 minutes: every 30 s
+  CHECK(n >= 9 && n <= 11);
+  n = hbIn(r, 600);  // up to 15 minutes after the button
+  CHECK(n >= 19 && n <= 21);
+  n = hbIn(r, 600);  // then the normal period, although still pending
+  CHECK(n >= 1 && n <= 3);
+  CHECK(r.cli.status(r.now).claim == Claim::Pending);
+  CHECK_EQ(r.cli.status(r.now).heartbeatEveryS, 300u);
+}
+
+TEST(sync_linked_returns_to_normal_period_at_once) {
+  Rig r;
+  runSynced(r, 61);
+  r.cli.requestClaim("owner@example.com");
+  runSynced(r, 62);
+  CHECK_EQ(r.cli.status(r.now).heartbeatEveryS, 30u);
+  r.dev().linked = true;  // the owner confirmed
+  for (int i = 0; i < 31 && r.cli.status(r.now).claim != Claim::Linked; ++i) runSynced(r, 1);
+  Status s = r.cli.status(r.now);
+  CHECK(s.claim == Claim::Linked);
+  CHECK(!strcmp(s.email, "o***@example.com"));
+  CHECK(s.sentTo[0] == 0);
+  CHECK_EQ(s.heartbeatEveryS, 300u);
+  CHECK(hbIn(r, 299) == 0);  // nothing more for five minutes
+  CHECK(hbIn(r, 2) == 1);
+  r.begin();  // kept over a restart
+  CHECK(r.cli.status(r.now).claim == Claim::Linked);
+  CHECK(!strcmp(r.cli.status(r.now).email, "o***@example.com"));
+}
+
+TEST(sync_fast_for_five_minutes_after_the_button_even_without_pending) {
+  Rig r;
+  runSynced(r, 61);
+  r.cli.requestClaim("owner@example.com");
+  r.srv.newFields = false;  // older server: nothing about the link in the heartbeat
+  runSynced(r, 2);
+  CHECK(r.cli.status(r.now).claim == Claim::Pending);  // from the claim answer; left alone
+  r.srv.newFields = true;
+  r.dev().pendingEmail.clear();  // the server reports: not linked, nothing pending
+  size_t n = hbIn(r, 290);       // still every 30 s until 5 minutes after the button
+  CHECK(r.cli.status(r.now).claim == Claim::None);
+  CHECK(n >= 9 && n <= 10);
+  n = hbIn(r, 600);
+  CHECK(n >= 1 && n <= 3);  // then the normal period
+  CHECK_EQ(r.cli.status(r.now).heartbeatEveryS, 300u);
+}
+
+TEST(sync_pending_after_restart_masked_address_and_new_fast_stretch) {
+  Rig r;
+  runSynced(r, 61);
+  r.cli.requestClaim("owner@example.com");
+  runSynced(r, 2);
+  r.begin();  // restart: state and masked address from NVS, typed address gone
+  Status s = r.cli.status(r.now);
+  CHECK(s.claim == Claim::Pending);
+  CHECK(!strcmp(s.email, "o***@example.com"));
+  CHECK(s.sentTo[0] == 0);
+  runSynced(r, 61);  // registers again; first heartbeat after the good-signal minute
+  CHECK_EQ(r.cli.status(r.now).heartbeatEveryS, 30u);
+  size_t n = hbIn(r, 840);
+  CHECK(n >= 26 && n <= 29);
+  n = hbIn(r, 600);
+  CHECK(n >= 1 && n <= 3);
+}
+
+TEST(sync_removed_on_the_website_clears_state_and_nvs) {
+  Rig r;
+  runSynced(r, 61);
+  r.cli.requestClaim("owner@example.com");
+  runSynced(r, 2);
+  r.dev().linked = true;
+  runSynced(r, 31);
+  CHECK(r.cli.status(r.now).claim == Claim::Linked);
+  r.dev().linked = false;  // yacht removed on the website
+  r.dev().pendingEmail.clear();
+  runSynced(r, 301);
+  Status s = r.cli.status(r.now);
+  CHECK(s.claim == Claim::None);
+  CHECK(s.email[0] == 0 && s.sentTo[0] == 0 && s.claimSentAt == 0);
+  CHECK_EQ(s.heartbeatEveryS, 300u);
+  r.begin();  // nothing left in NVS
+  s = r.cli.status(r.now);
+  CHECK(s.claim == Claim::None && s.email[0] == 0 && s.claimSentAt == 0);
+  // Pending -> link expired on the server: also back to not linked.
+  r.cli.requestClaim("owner@example.com");
+  runSynced(r, 2);
+  CHECK(r.cli.status(r.now).claim == Claim::Pending);
+  r.dev().pendingEmail.clear();
+  runSynced(r, 31);
+  CHECK(r.cli.status(r.now).claim == Claim::None);
+  CHECK(r.cli.status(r.now).claimSentAt == 0);
+}
+
+TEST(sync_pending_set_by_the_server_starts_fast_heartbeat) {
+  Rig r;
+  runSynced(r, 61);
+  r.dev().pendingEmail = "owner@example.com";  // e.g. sent before this device kept state
+  runSynced(r, 301);
+  Status s = r.cli.status(r.now);
+  CHECK(s.claim == Claim::Pending);
+  CHECK(!strcmp(s.email, "o***@example.com"));
+  CHECK(s.sentTo[0] == 0);
+  CHECK_EQ(s.heartbeatEveryS, 30u);
+  // Unlink on the page: local state gone, normal period.
+  r.cli.unlink();
+  r.dev().pendingEmail.clear();
+  runSynced(r, 31);
+  CHECK(r.cli.status(r.now).claim == Claim::None);
+  CHECK_EQ(r.cli.status(r.now).heartbeatEveryS, 300u);
+}
+
+// ---------- 403 answers (D102) ----------
+
+namespace {
+const char* kLimit = "{\"detail\":\"Limit reached\"}";
+const char* kNotAvailable = "{\"detail\":\"Not available\"}";
+}  // namespace
+
+TEST(sync_claim_403_limit_reached_keeps_registration_and_connection) {
+  Rig r;
+  runSynced(r, 1);
+  CHECK(r.cli.status(r.now).connected);
+  size_t reg = r.srv.count("/api/v1/device/register");
+  r.srv.claim403 = kLimit;
+  r.cli.requestClaim("owner@example.com");
+  runSynced(r, 1);
+  Status s = r.cli.status(r.now);
+  CHECK(s.claimResult == ClaimResult::Limit);
+  CHECK_EQ(s.lastStatus, 403);
+  CHECK(s.registered && s.connected && !s.blocked && s.claim == Claim::None);
+  CHECK_EQ(s.retryInS, 0u);
+  CHECK_EQ(countEvents(ylog::EV_SERVER_LOST), 0u);
+  CHECK_EQ(countEvents(ylog::EV_SERVER_BLOCKED), 0u);
+  runSynced(r, 120);
+  CHECK_EQ(r.srv.count("/api/v1/device/register"), reg);  // no new registration
+  CHECK_EQ(r.srv.count("/api/v1/device/claim"), 1u);      // sent once, not repeated
+}
+
+TEST(sync_claim_403_not_available_enters_blocked_and_retries_every_6_hours) {
+  Rig r;
+  runSynced(r, 1);
+  size_t reg = r.srv.count("/api/v1/device/register");
+  r.srv.deny403 = kNotAvailable;  // the device is blocked on the server: every keyed request gets it
+  r.cli.requestClaim("owner@example.com");
+  runSynced(r, 1);
+  Status s = r.cli.status(r.now);
+  CHECK(s.claimResult == ClaimResult::Blocked);
+  CHECK(s.blocked && s.registered && s.connected);
+  CHECK_EQ(s.lastStatus, 403);
+  CHECK(s.retryInS > 6 * 3600 - 5 && s.retryInS <= 6 * 3600);
+  CHECK_EQ(countEvents(ylog::EV_SERVER_BLOCKED), 1u);
+  CHECK_EQ(countEvents(ylog::EV_SERVER_LOST), 0u);
+  CHECK(r.kv.has("ym-cloud", "blocked"));
+  // No requests for 6 hours, also with records to send and "Check now".
+  r.add(5);
+  size_t reqs = r.srv.paths.size();
+  r.cli.requestHeartbeat();
+  CHECK_EQ(r.run(6 * 3600 - 10), 0u);
+  CHECK_EQ(r.srv.paths.size(), reqs);
+  // Then one try; still blocked: no second event, the next try 6 hours later.
+  CHECK_EQ(r.run(20), 1u);
+  CHECK_EQ(r.srv.paths.size(), reqs + 1);
+  CHECK_EQ(countEvents(ylog::EV_SERVER_BLOCKED), 1u);
+  CHECK_EQ(r.run(6 * 3600 - 30), 0u);
+  CHECK_EQ(r.run(40), 1u);
+  CHECK_EQ(r.srv.count("/api/v1/device/register"), reg);  // the key is known: never registers again
+  CHECK_EQ(countEvents(ylog::EV_SERVER_LOST), 0u);
+  CHECK_EQ(countEvents(ylog::EV_SERVER_UNBLOCKED), 0u);
+}
+
+TEST(sync_blocked_exit_on_the_next_normal_answer) {
+  Rig r;
+  runSynced(r, 62);
+  r.srv.deny403 = kNotAvailable;
+  r.cli.requestHeartbeat();
+  r.run(1);  // heartbeat gets 403 Not available
+  CHECK(r.cli.status(r.now).blocked);
+  CHECK_EQ(countEvents(ylog::EV_SERVER_BLOCKED), 1u);
+  r.add(3);
+  r.srv.deny403.clear();  // unblocked on the server
+  r.run(6 * 3600 + 5);
+  Status s = r.cli.status(r.now);
+  CHECK(!s.blocked);
+  CHECK_EQ(countEvents(ylog::EV_SERVER_UNBLOCKED), 1u);
+  CHECK_EQ(countEvents(ylog::EV_SERVER_BLOCKED), 1u);
+  CHECK(!r.kv.has("ym-cloud", "blocked"));
+  CHECK_EQ(r.log.stats().unsent, 0u);  // the records went out after the exit
+  // Exit event carries the status of the answer that ended the block.
+  for (auto& e : g_events)
+    if (e.first == ylog::EV_SERVER_UNBLOCKED) CHECK_EQ(e.second, 200);
+}
+
+TEST(sync_blocked_link_button_sends_at_once_and_can_end_it) {
+  Rig r;
+  runSynced(r, 1);
+  r.srv.claim403 = kNotAvailable;  // this e-mail is blocked
+  r.cli.requestClaim("bad@example.com");
+  runSynced(r, 1);
+  CHECK(r.cli.status(r.now).blocked);
+  r.srv.claim403.clear();
+  r.cli.requestClaim("owner@example.com");  // another address: goes out at once, not after 6 hours
+  runSynced(r, 1);
+  Status s = r.cli.status(r.now);
+  CHECK(s.claimResult == ClaimResult::Sent && !s.blocked);
+  CHECK_EQ(countEvents(ylog::EV_SERVER_BLOCKED), 1u);
+  CHECK_EQ(countEvents(ylog::EV_SERVER_UNBLOCKED), 1u);
+}
+
+TEST(sync_blocked_kept_over_restart_without_new_events) {
+  Rig r;
+  runSynced(r, 62);
+  r.srv.deny403 = kNotAvailable;
+  r.cli.requestHeartbeat();
+  r.run(1);
+  CHECK_EQ(countEvents(ylog::EV_SERVER_BLOCKED), 1u);
+  r.cli = SyncClient();
+  r.begin();  // restart: still blocked, checks again at once (registration, then the heartbeat)
+  CHECK(r.cli.status(r.now).blocked);
+  r.run(70);
+  CHECK(r.cli.status(r.now).blocked);
+  CHECK_EQ(countEvents(ylog::EV_SERVER_BLOCKED), 1u);    // registration "known" does not end the block
+  CHECK_EQ(countEvents(ylog::EV_SERVER_UNBLOCKED), 0u);
+  CHECK_EQ(r.srv.count("/api/v1/device/heartbeat"), 3u);  // first run, blocked one, after the restart
+  // Unblocked while the board was off: one exit event after the restart.
+  r.srv.deny403.clear();
+  r.cli = SyncClient();
+  r.begin();
+  r.run(70);
+  CHECK(!r.cli.status(r.now).blocked);
+  CHECK_EQ(countEvents(ylog::EV_SERVER_UNBLOCKED), 1u);
+  CHECK_EQ(countEvents(ylog::EV_SERVER_BLOCKED), 1u);
+}
+
+TEST(sync_register_403_not_available_blocks_too) {
+  Rig r;
+  // A server that answers 403 Not available to registration too.
+  struct BlockReg : Transport {
+    HttpResult post(const char*, const char*, const char*, const std::string&) override {
+      HttpResult h;
+      h.status = 403;
+      h.body = "{\"detail\":\"Not available\"}";
+      return h;
+    }
+  } blk;
+  Deps d;
+  d.kv = &r.kv;
+  d.creds = &r.creds;
+  d.http = &blk;
+  d.log = &r.src;
+  d.random = rnd;
+  d.event = onEvent;
+  d.deviceId = "YM-A1B2C3D4E5F6";
+  d.fw = "3.5.8";
+  SyncClient c;
+  CHECK(c.begin(d));
+  LinkInput in = r.good();
+  CHECK(c.tick(r.now, in) == Op::Register);
+  Status s = c.status(r.now);
+  CHECK(s.blocked && !s.registered && s.connected && !s.conflict);
+  CHECK_EQ(countEvents(ylog::EV_SERVER_BLOCKED), 1u);
+  CHECK_EQ(countEvents(ylog::EV_SERVER_LOST), 0u);
+  CHECK(c.tick(r.now + 3600 * 1000, in) == Op::None);  // waits 6 hours
+  CHECK(c.tick(r.now + kBlockedRetryMs + 1, in) == Op::Register);
+}
+
+TEST(sync_other_403_still_registers_again_with_back_off) {
+  const char* bodies[] = {"{\"detail\":\"Forbidden\"}", "", "{\"detail\":\"limit reached\"}", "{\"status\":\"Not available\"}"};
+  for (const char* b : bodies) {
+    Rig r;
+    runSynced(r, 62);
+    CHECK(r.cli.status(r.now).connected);
+    size_t reg = r.srv.count("/api/v1/device/register");
+    r.srv.claimStatus = 403;
+    r.srv.claimBody = b;
+    r.cli.requestClaim("owner@example.com");
+    r.run(1);
+    Status s = r.cli.status(r.now);
+    CHECK(s.claimResult == ClaimResult::Failed);
+    CHECK(!s.registered && !s.connected && !s.blocked);
+    CHECK_EQ(s.lastStatus, 403);
+    CHECK_EQ(s.retryInS, 60u);
+    CHECK_EQ(countEvents(ylog::EV_SERVER_LOST), 1u);
+    CHECK_EQ(countEvents(ylog::EV_SERVER_BLOCKED), 0u);
+    r.run(61);
+    CHECK_EQ(r.srv.count("/api/v1/device/register"), reg + 1);  // registers again, as before
+    CHECK(r.cli.status(r.now).registered);
+  }
+}
+
+TEST(sync_claim_409_429_503_answers) {
+  struct Case { int status; const char* body; ClaimResult want; bool backoff; };
+  const Case cases[] = {
+      {409, "{\"error\":\"linked\"}", ClaimResult::Conflict, false},
+      {429, "{\"status\":\"limit\",\"retry_after_s\":120}", ClaimResult::TooMany, false},
+      {503, "{\"status\":\"mail_failed\"}", ClaimResult::MailFailed, false},
+      {503, "{\"detail\":\"Service Unavailable\"}", ClaimResult::Failed, true},
+  };
+  for (const Case& c : cases) {
+    Rig r;
+    runSynced(r, 62);
+    size_t reg = r.srv.count("/api/v1/device/register");
+    r.srv.claimStatus = c.status;
+    r.srv.claimBody = c.body;
+    r.cli.requestClaim("owner@example.com");
+    r.run(1);
+    Status s = r.cli.status(r.now);
+    CHECK(s.claimResult == c.want);
+    CHECK_EQ(s.lastStatus, c.status);
+    CHECK(s.registered && !s.blocked);
+    CHECK_EQ(s.connected, !c.backoff);
+    CHECK_EQ(s.retryInS, c.backoff ? 60u : 0u);
+    CHECK_EQ(countEvents(ylog::EV_SERVER_LOST), c.backoff ? 1u : 0u);
+    CHECK_EQ(countEvents(ylog::EV_SERVER_BLOCKED), 0u);
+    if (c.status == 429) CHECK(s.limitUntil > 0);
+    r.run(120);
+    CHECK_EQ(r.srv.count("/api/v1/device/register"), reg);  // never a new registration
+    CHECK_EQ(r.srv.count("/api/v1/device/claim"), 1u);      // the claim is not repeated by itself
+  }
+}

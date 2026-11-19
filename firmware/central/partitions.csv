@@ -1,0 +1,17 @@
+# Yacht Monitor partition table, ESP32-S3 N16R8 (16 MB flash). Layout "D" + nvs_sec.
+# Canonical copy. Each sketch folder holds an identical partitions.csv
+# (the core picks it up from the sketch folder in both arduino-cli and Arduino IDE).
+# build.sh refuses to build if a sketch copy differs from this file.
+#
+# otadata must stay at 0xe000 and app0 at 0x10000: the core's upload recipe
+# writes boot_app0.bin and the app image at those fixed addresses.
+# nvs_sec holds secrets only (accessed through cred_store); nvs holds the rest.
+#
+# Name,   Type, SubType,  Offset,   Size
+nvs_sec,  data, nvs,      0x9000,   0x5000
+otadata,  data, ota,      0xe000,   0x2000
+app0,     app,  ota_0,    0x10000,  0x300000
+app1,     app,  ota_1,    0x310000, 0x300000
+nvs,      data, nvs,      0x610000, 0x14000
+spiffs,   data, spiffs,   0x624000, 0x9CC000
+coredump, data, coredump, 0xFF0000, 0x10000

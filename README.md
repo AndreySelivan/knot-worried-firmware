@@ -1,0 +1,173 @@
+# Knot Worried firmware
+
+Firmware for the **Knot Worried monitor**: a small do-it-yourself box for a boat that watches the bilge pump, bilge
+water, battery voltage, temperature and humidity, keeps a log of what happened, and sends it to your account on
+<https://boat.selivanoff.com> when it has internet. It keeps working and logging without internet.
+
+This repository holds the source code of firmware version **3.5.8**, its tests, and the tools to build and sign it.
+It is released under the MIT license (see `LICENSE`). The Knot Worried name and logo are not licensed under the MIT
+license.
+
+> **Read this first.** You use this firmware and any hardware built for it at your own risk. It does not replace the
+> boat's own bilge pumps, float switches, alarms, fire and gas detectors or any other standard safety equipment, and
+> it is no substitute for checking the boat in person. Do not use it anywhere a failure could put lives or safety at
+> risk. Messages can be late or missing (no power, no Wi-Fi, no internet, server down, a fault in the unit). There is
+> no warranty of any kind (see `LICENSE`).
+
+## Just want a working unit?
+
+You do not need to build anything to use the official firmware:
+
+| Page | What is there |
+|---|---|
+| <https://boat.selivanoff.com/downloads> | the official firmware, installed from the browser (Chrome or Edge on a computer) |
+| <https://boat.selivanoff.com/diy> | how to build your own unit |
+| <https://boat.selivanoff.com/parts> | the parts list |
+| <https://boat.selivanoff.com/wiring> | how to wire it |
+
+The same guides are in this repository: `docs/DIY.md`, `docs/public/PARTS.md`, `docs/public/WIRING_GUIDE.md`.
+
+## Supported hardware
+
+- **Board:** ESP32-S3 with an **N16R8** module (16 MB flash, 8 MB octal PSRAM), for example ESP32-S3-DevKitC-1-N16R8.
+  Other memory variants (N8R2, N8R8, 4 or 8 MB flash) will not run this firmware.
+- **Sensors** (every one is optional; a missing sensor is reported once and the unit keeps working):
+
+| Sensor | What it measures |
+|---|---|
+| YHDC HSTS016L 50 A (Hall current sensor, clips around a wire) | bilge pump current: when the pump runs and for how long (up to 2 pumps) |
+| two stainless-steel electrodes | water in the bilge |
+| INA226 module | battery voltage V1, 0–36 V |
+| ADS1115 (up to two) | more voltages V1–V4 through dividers (also 48 V systems), a second pump current |
+| DS18B20 (up to 8) | temperatures |
+| SHT31 / SHT4x | humidity and temperature inside the box |
+| DS3231 with a CR2032 battery | keeps the time without internet |
+
+Pins and wiring: `docs/DIY.md` (English) and `docs/WIRING.md` (Russian).
+
+## What the firmware does
+
+- Writes a log of changes only: pump on/off (with run time and peak current), water appeared/gone, voltage and
+  temperature changes by a step, alarms, sensor faults. The log lives in the board's flash (about 190 000 records)
+  and is uploaded to the server in batches.
+- Shows its own web page (English): status, history and CSV export, Wi-Fi networks, time, sensors and alarm limits,
+  log, cloud link, updates, reset. It works through the unit's own Wi-Fi access point and on the boat's network.
+- Links to your account by e-mail (Cloud screen) and sends a heartbeat with current readings every 5 minutes.
+- Installs firmware updates that are signed (see "Updates" below), checks itself after an update and goes back to the
+  previous version by itself if the new one does not work.
+
+How the code is organised: `docs/FIRMWARE_ARCHITECTURE.md` (Russian; an HTML copy is next to it). Design notes and
+decisions: `docs/DESIGN_NOTES.md` (Russian). Server protocol: `docs/SERVER_API.md`, log record types:
+`docs/EVENT_TYPES.json`, update file format: `docs/YMFW_FORMAT.md`.
+
+## Folders
+
+```
+firmware/central/    the firmware (central.ino + src/: core/ logic, platform/ hardware, app/ tasks and web page)
+firmware/i2c_scan/   a small sketch that lists I2C devices, to check the wiring
+partitions/          the partition table (a copy sits in each sketch folder)
+tests/host/          unit tests of the logic, run on a computer
+tests/page/          tests of the web page logic (macOS)
+tools/               signing, checking and factory-image tools, serial logger, docs helpers
+docs/                documentation
+```
+
+## Building it yourself
+
+You need:
+
+| Tool | Version | Notes |
+|---|---|---|
+| `arduino-cli` | 1.x (tested with 1.5.1) | <https://arduino.github.io/arduino-cli/> |
+| Arduino-ESP32 core | **exactly 3.3.12** | `arduino-cli core install esp32:esp32@3.3.12` (brings ESP-IDF 5.5.5, the compiler and esptool) |
+| bash, Python 3 | tested with Python 3.14 | build script and tools (standard library only) |
+| OpenSSL 3 | only for signing | `openssl` command line |
+| a C++17 compiler | clang or gcc | only for the unit tests |
+
+No extra Arduino libraries are needed: everything used comes with the core.
+
+```sh
+./build.sh            # the firmware -> build/central/out/central.ino.bin
+./build.sh i2c_scan   # the I2C scanner
+```
+
+`build.sh` only builds (it never uploads). It fails on any compiler warning in the project code and if the image does
+not fit its 3 MB slot. A prototype build with debug serial commands and a sensor simulation:
+`YM_PROTOTYPE=1 ./build.sh central` (output in `build/central-proto/out`).
+
+Board settings, if you use the Arduino IDE instead (Tools menu): board **ESP32S3 Dev Module**, Flash Size **16MB**,
+Flash Mode **QIO**, PSRAM **OPI PSRAM**, USB CDC On Boot **Enabled**, Partition Scheme **Custom** (it takes
+`partitions.csv` from the sketch folder). The full board string is
+`esp32:esp32:esp32s3:FlashSize=16M,FlashMode=qio,PSRAM=opi,PartitionScheme=custom,CDCOnBoot=cdc`.
+
+### Running the tests
+
+```sh
+tests/host/run.sh        # all unit tests (log, settings, time, Wi-Fi, sensors, updates, server sync)
+tests/host/run.sh net_   # only tests with "net_" in the name
+tests/page/run.sh        # web page tests (macOS only: they run in JavaScriptCore through osascript)
+```
+
+The unit tests build with `-Wall -Wextra -Wpedantic -Wshadow -Werror` and the address and undefined-behaviour
+sanitizers.
+
+### Installing your own build
+
+Connect the board to the ESP32-S3's built-in USB port and upload (replace the port with yours; on Linux it looks like
+`/dev/ttyACM0`, on Windows `COM3`):
+
+```sh
+FQBN="esp32:esp32:esp32s3:FlashSize=16M,FlashMode=qio,PSRAM=opi,PartitionScheme=custom,CDCOnBoot=cdc"
+arduino-cli upload -p /dev/cu.usbmodem1101 --fqbn "$FQBN" --input-dir build/central/out firmware/central
+```
+
+Uploading over USB keeps the settings, Wi-Fi networks, the device key and the log. If the board is not found, hold
+**BOOT**, press **RESET**, release BOOT and try again. To start from a clean board, erase it first
+(`esptool --chip esp32s3 --port <PORT> erase-flash`; this also removes the device key, so the unit becomes a new device
+for the server).
+
+First start: the unit opens a Wi-Fi access point `YachtMonitor-XXXX`; join it and open <http://192.168.77.1> (the page
+usually opens by itself). Step-by-step: `docs/DIY.md`, sections 4–5.
+
+## Updates and signing
+
+- The unit installs an update (from the server or uploaded on its Update screen) **only if the file is signed** with a
+  key whose public half is built into the firmware (`firmware/central/src/app/ota_keys.h`, two slots). The official
+  firmware carries only my release key, so **official boards accept only updates signed by me.** The private key is
+  not in this repository.
+- `ota_keys.h` in this repository holds my public release key. If you build the firmware unchanged, your board will
+  accept my signed updates, which replace your build, and it cannot accept files signed by anyone else.
+- **To install your own builds over the air, use your own signing key:** create one with
+  `bash tools/make_release_key.sh`, print its public key with
+  `python3 tools/sign_firmware.py --key <your public key .pem> --public-key`, put it into slot 0 of `ota_keys.h`, build,
+  and install that build once over USB. From then on you sign your updates with
+  `tools/sign_firmware.py` (details: `docs/KEYS.md`, file format: `docs/YMFW_FORMAT.md`).
+- A build with your own key **will not take updates from my server**: my files do not match your key and are
+  rejected (the Update screen shows the failure). To go back to the official firmware, install it from
+  <https://boat.selivanoff.com/downloads> over USB.
+- An update must have a higher version than the one installed, unless the signed file explicitly allows a downgrade.
+
+## Server address
+
+The firmware talks to `https://boat.selivanoff.com` by default (TLS with certificate check; plain `http://` is refused).
+It also asks `pool.ntp.org` for the time.
+
+- The address is set in the code: `kDefaultUrl` in `firmware/central/src/core/sync_client.h`. To use another server,
+  change it there and rebuild. The other server must speak the protocol in `docs/SERVER_API.md` and have a certificate
+  from a public certificate authority.
+- There is no setting for it on the page or in the release serial console. (The firmware also reads an optional
+  stored value `srv_url` in the `ym-net` settings namespace that overrides the default when it starts, but the firmware
+  itself provides no way to set it.)
+- Update files are downloaded only from the same server.
+- Sending to the server can be switched off on the Cloud screen; the unit then keeps everything in its own log.
+
+## Contact
+
+Questions, bug reports and ideas: <https://boat.selivanoff.com/contact> or GitHub Issues of this repository.
+Security problems: see `SECURITY.md`. Contributing: `CONTRIBUTING.md`.
+
+## Licenses
+
+The firmware source code in this repository: MIT (`LICENSE`). The built firmware also contains third-party
+components (the Arduino-ESP32 core, ESP-IDF, mbedTLS, lwIP, FreeRTOS and others) under their own licenses:
+`THIRD_PARTY_NOTICES.md`.

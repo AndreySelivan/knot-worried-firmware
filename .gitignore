@@ -1,0 +1,48 @@
+# macOS / editors
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*~
+
+# Build output (./build.sh and the tests write to build/)
+build/
+*.bin
+*.elf
+*.map
+*.o
+*.a
+*.log
+__pycache__/
+*.pyc
+node_modules/
+
+# Signing keys and secrets: never commit them (docs/KEYS.md)
+*.pem
+*.key
+*.enc
+*.p12
+*.pfx
+*.der
+id_rsa*
+id_ed25519*
+secrets.h
+*_secrets.h
+arduino_secrets.h
+secrets/
+.env
+.env.*
+
+# Signed update files, flash dumps, serial captures (may hold network names, addresses, device ids)
+*.ymfw
+*.factory.bin
+logs/
+*.serial.txt
+
+# Archives
+*.bundle
+*.zip
+
+# ESP-IDF generated config
+sdkconfig
+sdkconfig.old

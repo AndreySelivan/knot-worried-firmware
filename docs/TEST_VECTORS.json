@@ -1,0 +1,40 @@
+{
+  "format": "yacht-monitor log record test vectors",
+  "version": 1,
+  "generated_by": "tests/host/test_vectors.cpp (firmware EventLog + packRecord)",
+  "crc16": {"name": "CRC-16/CCITT-FALSE", "poly": "0x1021", "init": "0xFFFF", "refin": false, "refout": false, "xorout": "0x0000", "over": "bytes 0..29", "stored": "bytes 30..31, little-endian", "check_123456789": "0x29B1"},
+  "time_restore": "a record with utc = 0 gets utc = A + uptime_s, where A is the u32 in data[0..3] of the first TIME_ANCHOR record with the same boot_id",
+  "records": [
+    {
+      "name": "value_utc0",
+      "hex": "594c010d010000000000000005000000070020001100000042310000010184b5",
+      "fields": {"magic": "0x4C59", "version": 1, "type": 13, "type_name": "VALUE", "seq": 1, "utc": 0, "uptime_s": 5, "boot_id": 7, "flags": "0x20", "time_trust": 0, "severity": 0, "source": "0x11", "data_hex": "423100000101", "crc16": "0xB584"},
+      "data": {"value_milli":12610,"metric":1,"unit":1,"meaning":"V1 = 12.610 V, reference record, written before the time was known"},
+      "restored_utc": 1762862285
+    },
+    {
+      "name": "time_anchor",
+      "hex": "594c01240200000040251369780000000700040000000000c824136900004895",
+      "fields": {"magic": "0x4C59", "version": 1, "type": 36, "type_name": "TIME_ANCHOR", "seq": 2, "utc": 1762862400, "uptime_s": 120, "boot_id": 7, "flags": "0x04", "time_trust": 2, "severity": 0, "source": "0x00", "data_hex": "c82413690000", "crc16": "0x9548"},
+      "data": {"utc_minus_uptime":1762862280}
+    },
+    {
+      "name": "value_voltage",
+      "hex": "594c010d030000007c251369b40000000700040011000000c03000000101e0e5",
+      "fields": {"magic": "0x4C59", "version": 1, "type": 13, "type_name": "VALUE", "seq": 3, "utc": 1762862460, "uptime_s": 180, "boot_id": 7, "flags": "0x04", "time_trust": 2, "severity": 0, "source": "0x11", "data_hex": "c03000000101", "crc16": "0xE5E0"},
+      "data": {"value_milli":12480,"metric":1,"unit":1,"meaning":"V1 = 12.480 V"}
+    },
+    {
+      "name": "pump_on",
+      "hex": "594c010a040000006c261369a40100000700040021000000381d000002026db6",
+      "fields": {"magic": "0x4C59", "version": 1, "type": 10, "type_name": "PUMP_ON", "seq": 4, "utc": 1762862700, "uptime_s": 420, "boot_id": 7, "flags": "0x04", "time_trust": 2, "severity": 0, "source": "0x21", "data_hex": "381d00000202", "crc16": "0xB66D"},
+      "data": {"value_milli":7480,"metric":2,"unit":2,"meaning":"pump 1 started at 7.480 A"}
+    },
+    {
+      "name": "pump_off",
+      "hex": "594c010b050000008a261369c201000007000400210000001e0000002c035cd0",
+      "fields": {"magic": "0x4C59", "version": 1, "type": 11, "type_name": "PUMP_OFF", "seq": 5, "utc": 1762862730, "uptime_s": 450, "boot_id": 7, "flags": "0x04", "time_trust": 2, "severity": 0, "source": "0x21", "data_hex": "1e0000002c03", "crc16": "0xD05C"},
+      "data": {"duration_s":30,"peak_current_ca":812,"meaning":"pump 1 ran 30 s, peak 8.12 A"}
+    }
+  ]
+}
