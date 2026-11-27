@@ -5,7 +5,7 @@ files and the factory image offered at <https://boat.selivanoff.com/downloads>) 
 compiled in or linked from the Arduino-ESP32 core. This file lists it with versions, licenses and sources, and what
 those licenses ask for when the built image is distributed.
 
-The list was made for firmware 3.5.9 from the linker map of a clean build (`build/central/*.map`) with the
+The list was made for firmware 3.5.10 from the linker map of a clean build (`build/central/*.map`) with the
 Arduino-ESP32 core 3.3.12. Licenses were taken from the license files and `SPDX-License-Identifier` / license headers
 in the installed core, its precompiled ESP-IDF headers and toolchain (`share/licenses`), and from the license files of
 the upstream repositories linked below. This is a summary, not legal advice.

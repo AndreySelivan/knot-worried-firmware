@@ -16,6 +16,8 @@ ysync::ClaimResult requestClaim(const char* email);
 void requestUnlink();
 // Update screen "Check now": a heartbeat on the next t_sync step (any task).
 void requestHeartbeat();
+// Sensors page saved: thresholds or names may have changed; heartbeat "limits" at once if they did (D105).
+void limitsChanged();
 uint32_t heartbeatsOk();  // accepted heartbeats since start (any task)
 // Firmware download with the device headers. t_sync only (ota::netTick runs there).
 ysync::FetchResult fetchFirmware(const char* path, uint32_t from, ysync::ChunkSink sink, void* ctx);

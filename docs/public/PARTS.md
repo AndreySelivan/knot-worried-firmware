@@ -11,7 +11,7 @@ values work too.
 
 | # | Part | Qty | Key values | What it is for | Needed? | Search words / part number |
 |---|---|---|---|---|---|---|
-| 1 | **ESP32-S3 board, N16R8, with an external antenna connector** | 1 | ESP32-S3 module **N16R8**: 16 MB flash, 8 MB PSRAM; U.FL (IPEX) antenna socket; USB port | The brain of the monitor: reads the sensors, keeps the log, talks to Wi-Fi | **Required** | `ESP32-S3-DevKitC-1U-N16R8`, `ESP32-S3-WROOM-1U-N16R8 dev board` |
+| 1 | **ESP32-S3 board, N16R8, with an external antenna connector** | 1 | ESP32-S3 module **N16R8**: 16 MB flash, 8 MB PSRAM; U.FL (IPEX) antenna socket; USB port | The brain of the monitor: reads the sensors, keeps the log, talks to Wi-Fi | **Required** | `Lonely Binary ESP32-S3 N16R8 Gold Edition` (ESP32-S3-WROOM-1U module, two USB-C ports; the board in the prototype photos), `ESP32-S3-DevKitC-1U-N16R8`, `ESP32-S3-WROOM-1U-N16R8 dev board` |
 | 2 | **2.4 GHz Wi-Fi antenna with cable** | 1 | 2.4 GHz, U.FL (IPEX) plug on the board side; SMA or RP-SMA antenna with a bulkhead pigtail if the antenna goes outside the box | Wi-Fi range from inside a closed box (the "1U" board has no antenna of its own) | **Required** | `2.4GHz antenna U.FL IPEX pigtail SMA`, `IPEX to RP-SMA bulkhead cable` |
 | 3 | **DS3231 clock module** + **CR2032 battery** | 1 + 1 | I2C, works from 3.3 V | Keeps the correct time when there is no internet | Recommended | `DS3231 RTC module`, `ZS-042 DS3231`, `CR2032` |
 | 4 | **INA226 voltage module** | 1 | I2C; measures up to **36 V**: for **12 V and 24 V** systems | Battery voltage (V1) | Recommended | `INA226 module`, `MJKDZ INA226`, `CJMCU-226` |
@@ -50,7 +50,7 @@ values work too.
 | 17 | Terminal blocks | 1–2 strips | screw or lever terminals, 2–4 mm² | Tidy, removable connections inside the box | Recommended | `PCB screw terminal block 5mm`, `Wago 221 lever connector` |
 | 18 | Hook-up wire | 1 set | 0.25–0.5 mm² (24–20 AWG), several colours; Dupont jumper wires for the bench | Wiring inside the box | **Required** | `silicone hook-up wire 22AWG kit`, `Dupont jumper wire female female` |
 | 19 | Small prototype board | 1 | perforated board (stripboard or "perfboard") | Holds the resistors and the capacitor | Recommended | `perfboard 5x7 cm`, `stripboard` |
-| 20 | **Sealed box IP65 with cable glands** | 1 | Plastic (not metal: Wi-Fi must get out), IP65 or better; glands M12/M16 for the cables | Keeps damp and salt off the electronics | **Required** | `IP65 ABS enclosure 150x100`, `IP68 cable gland M12` |
+| 20 | **Dust-protected closed box** | 1 | Plastic (not metal: Wi-Fi must get out): our 3D-printed case or any closed plastic box about 150x100 mm. It is dust-protected, **not waterproof**: mount it **above the water level of the bilge**, where it cannot be splashed or submerged | Keeps dust and dirt off the electronics | **Required** | `ABS enclosure 150x100`, `printed case (our files)` |
 | 21 | USB cable | 1 | USB-C or micro-USB, whatever your board has; must carry data, not only charge | Installing the firmware and testing on the bench | **Required** | `USB-C data cable` |
 
 ## Checked converter models

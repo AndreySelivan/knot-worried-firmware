@@ -14,7 +14,7 @@ TEST(web_guard_page_request_passes) {
   CHECK(check("192.168.77.1", "", "1", kAp) == Guard::Ok);
   CHECK(check("192.168.77.1:80", "http://192.168.77.1", "1", kAp) == Guard::Ok);
   CHECK(check("192.168.77.1", "http://192.168.77.1:80", "1", kAp) == Guard::Ok);
-  CHECK(check("192.0.2.141", "http://192.0.2.141", "1", "192.0.2.141") == Guard::Ok);  // boat network
+  CHECK(check("192.0.2.10", "http://192.0.2.10", "1", "192.0.2.10") == Guard::Ok);  // boat network
 }
 
 TEST(web_guard_foreign_host_rejected) {
@@ -23,7 +23,7 @@ TEST(web_guard_foreign_host_rejected) {
   CHECK(check("evil.example.com", nullptr, "1", kAp) == Guard::BadHost);
   // Captive portal probes come with other names: they must not change anything.
   CHECK(check("connectivitycheck.gstatic.com", nullptr, nullptr, kAp) == Guard::BadHost);
-  CHECK(check("192.0.2.141", nullptr, "1", kAp) == Guard::BadHost);  // the other interface's address
+  CHECK(check("192.0.2.10", nullptr, "1", kAp) == Guard::BadHost);  // the other interface's address
   CHECK(check("192.168.77.1:8080", nullptr, "1", kAp) == Guard::BadHost);
   CHECK(check("192.168.77.10", nullptr, "1", kAp) == Guard::BadHost);
   CHECK(check(nullptr, nullptr, "1", kAp) == Guard::BadHost);

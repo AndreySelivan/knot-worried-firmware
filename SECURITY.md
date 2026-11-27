@@ -15,7 +15,7 @@ for a fix before publishing details.
 
 | Version | Fixes |
 |---|---|
-| latest release (3.5.9) | yes |
+| latest release (3.5.10) | yes |
 | older releases | no: update to the latest release (official boards can update over the network or from <https://boat.selivanoff.com/downloads>) |
 
 ## Fixed

@@ -1,6 +1,6 @@
 # Firmware signing keys
 
-How firmware updates are signed and checked. Firmware 3.5.9. File format: `docs/YMFW_FORMAT.md`; how the unit
+How firmware updates are signed and checked. Firmware 3.5.10. File format: `docs/YMFW_FORMAT.md`; how the unit
 checks a file: `docs/FIRMWARE_ARCHITECTURE.md`, section 13; decisions D54, D64, D88, D94 in `docs/DESIGN_NOTES.md`.
 
 ## The scheme

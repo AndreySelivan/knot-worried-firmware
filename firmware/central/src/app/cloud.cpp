@@ -48,6 +48,7 @@ char queuedEmail[96];
 bool queuedUnlink = false;
 String hostName;
 std::atomic<bool> hbAsked{false};      // "Check now" on the Update screen
+std::atomic<bool> limitsAsked{false};  // Sensors page saved (D105)
 std::atomic<uint32_t> hbOk{0};         // accepted heartbeats in this run (confirmation of a server update)
 
 struct Lock {
@@ -104,6 +105,20 @@ void sensorSnapshot(ysync::SensorSnapshot& o) {
   o.humidityMilli = s.rh.value;
 }
 
+// Heartbeat "limits" (D105): V1 thresholds and the shared temperature pair for each connected sensor, named T1..T8.
+void limitsSnapshot(ysync::LimitsSnapshot& o) {
+  sensors::Snapshot s = sensors::snapshot();
+  ysens::VoltSource v1 = s.voltSource[0];
+  o.hasVolt = (v1 == ysens::VoltSource::Ina226 && s.ina == ysens::Presence::Present) ||
+              (v1 == ysens::VoltSource::AdsDivider && s.adsVolt == ysens::Presence::Present);
+  o.vLowMv = s.cfg.volt[0].lowMv;
+  o.vHighMv = s.cfg.volt[0].highMv;
+  for (uint8_t i = 0; i < ysens::kMaxTemps && o.temps < ysync::kLimitsMaxTemps; ++i)
+    if (s.tempPresence[i] == ysens::Presence::Present) o.tempCh[o.temps++] = (uint8_t)(i + 1);
+  o.tLowC10 = s.cfg.tempLowC10;
+  o.tHighC10 = s.cfg.tempHighC10;
+}
+
 String serverUrl() { return String(http.base()); }
 
 bool begin(const char* deviceId) {
@@ -126,6 +141,7 @@ bool begin(const char* deviceId) {
   d.deviceId = deviceId;
   d.fw = YM_FW_VERSION;
   d.sensors = sensorSnapshot;
+  d.limits = limitsSnapshot;
   d.otaJson = ota::heartbeatOta;
   d.onHeartbeat = ota::onHeartbeat;
   ota::attachServer(http.base());
@@ -186,6 +202,7 @@ void taskFn(void*) {
     in.uptimeS = t.uptimeS;
     uint64_t now64 = (uint64_t)esp_timer_get_time() / 1000;
     if (hbAsked.exchange(false)) client.requestHeartbeat();
+    if (limitsAsked.exchange(false)) client.limitsChanged();
     Op op = client.tick(now64, in);
     hbOk = client.heartbeatsOk();
     if (op == Op::None) ota::netTick();  // update from the server: one step, may download (blocks this task)
@@ -221,6 +238,7 @@ ClaimResult requestClaim(const char* email) {
 bool syncEnabled() { return syncOn; }
 
 void requestHeartbeat() { hbAsked = true; }
+void limitsChanged() { limitsAsked = true; }
 uint32_t heartbeatsOk() { return hbOk; }
 ysync::FetchResult fetchFirmware(const char* path, uint32_t from, ysync::ChunkSink sink, void* ctx) {
   return client.fetch(path, from, sink, ctx);

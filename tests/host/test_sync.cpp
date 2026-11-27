@@ -305,9 +305,11 @@ struct Rig {
     d.deviceId = "YM-A1B2C3D4E5F6";  // as printed by the firmware; sent in lower case
     d.fw = "3.2.0";
     d.sensors = sensorsFn;
+    d.limits = limitsFn;
     CHECK(cli.begin(d));
   }
   void (*sensorsFn)(SensorSnapshot&) = nullptr;
+  void (*limitsFn)(LimitsSnapshot&) = nullptr;
   void add(size_t n) {
     for (size_t i = 0; i < n; ++i)
       log.append(LogEventInput::make(ylog::EV_VALUE, 0, 0x11).measurement((int32_t)i, 1, 1), stampNow());
@@ -872,6 +874,132 @@ TEST(sync_heartbeat_sensors_snapshot) {
   CHECK_EQ(calls, 2);
   std::string b2 = s.srv.bodies.back();
   CHECK(b2.find("\"voltage_v\":12.80") != std::string::npos);
+}
+
+// ---------- heartbeat "limits" (D105) ----------
+
+TEST(sync_limits_json) {
+  LimitsSnapshot none;
+  CHECK(limitsJson(none) == "{}");
+  LimitsSnapshot v;
+  v.hasVolt = true;
+  v.vLowMv = 10800;
+  v.vHighMv = 15000;
+  CHECK(limitsJson(v) == "{\"v_low\":10.80,\"v_high\":15.00}");
+  LimitsSnapshot t;
+  t.temps = 2;
+  t.tempCh[0] = 1;
+  t.tempCh[1] = 3;
+  t.tLowC10 = -100;
+  t.tHighC10 = 605;
+  CHECK(limitsJson(t) == "{\"temps\":[{\"ch\":1,\"name\":\"T1\",\"low\":-10.0,\"high\":60.5},"
+                         "{\"ch\":3,\"name\":\"T3\",\"low\":-10.0,\"high\":60.5}]}");
+  t.hasVolt = true;
+  t.vLowMv = 21600;
+  t.vHighMv = 30000;
+  t.temps = 1;
+  CHECK(limitsJson(t) == "{\"v_low\":21.60,\"v_high\":30.00,\"temps\":[{\"ch\":1,\"name\":\"T1\",\"low\":-10.0,"
+                         "\"high\":60.5}]}");
+}
+
+static LimitsSnapshot g_lim;
+static int g_limCalls = 0;
+static void limitsFake(LimitsSnapshot& o) {
+  ++g_limCalls;
+  o = g_lim;
+}
+static std::vector<std::string> heartbeats(Rig& r) {
+  std::vector<std::string> out;
+  for (size_t i = 0; i < r.srv.paths.size(); ++i)
+    if (r.srv.paths[i] == "/api/v1/device/heartbeat") out.push_back(r.srv.bodies[i]);
+  return out;
+}
+static bool hasLimits(const std::string& b) { return b.find(",\"limits\":") != std::string::npos; }
+
+TEST(sync_limits_first_heartbeat_then_on_change_and_every_6_hours) {
+  g_lim = LimitsSnapshot();
+  g_lim.hasVolt = true;
+  g_lim.vLowMv = 10800;
+  g_lim.vHighMv = 15000;
+  g_lim.temps = 1;
+  g_lim.tempCh[0] = 1;
+  g_lim.tLowC10 = -100;
+  g_lim.tHighC10 = 600;
+  Rig r;
+  r.limitsFn = limitsFake;
+  r.cli = SyncClient();
+  r.begin();
+  r.run(62);
+  auto hb = heartbeats(r);
+  CHECK_EQ(hb.size(), 1u);
+  CHECK(hb[0].find(",\"sensors\":" + sensorsJson(SensorSnapshot()) + ",\"limits\":" + limitsJson(g_lim) + "}") !=
+        std::string::npos);
+  // Not in the next heartbeats.
+  r.run(3 * 300);
+  hb = heartbeats(r);
+  CHECK_EQ(hb.size(), 4u);
+  for (size_t i = 1; i < hb.size(); ++i) CHECK(!hasLimits(hb[i]));
+  // Page saved without a change: no extra heartbeat.
+  r.cli.limitsChanged();
+  CHECK_EQ(r.run(5), 0u);
+  // Page saved with a new threshold: a heartbeat at once, with the new limits.
+  g_lim.vLowMv = 11000;
+  r.cli.limitsChanged();
+  CHECK_EQ(r.run(1), 1u);
+  hb = heartbeats(r);
+  CHECK_EQ(hb.size(), 5u);
+  CHECK(hb.back().find("\"limits\":{\"v_low\":11.00,") != std::string::npos);
+  r.run(300);
+  CHECK(!hasLimits(heartbeats(r).back()));
+  // A sensor connected (or a name changed from serial): in the next regular heartbeat.
+  g_lim.temps = 2;
+  g_lim.tempCh[1] = 2;
+  r.run(300);
+  CHECK(heartbeats(r).back().find("\"name\":\"T2\"") != std::string::npos);
+  // Refresh: once in 6 hours (at the first heartbeat after that), none in between.
+  size_t from = heartbeats(r).size();
+  r.run(6 * 3600 + 300);
+  hb = heartbeats(r);
+  size_t with = 0;
+  for (size_t i = from; i < hb.size(); ++i) with += hasLimits(hb[i]);
+  CHECK_EQ(with, 1u);
+  CHECK(hasLimits(hb.back()) || hasLimits(hb[hb.size() - 2]));
+}
+
+TEST(sync_limits_repeat_until_a_heartbeat_is_accepted_and_after_restart) {
+  g_lim = LimitsSnapshot();
+  g_lim.temps = 1;
+  g_lim.tempCh[0] = 4;
+  g_lim.tLowC10 = 0;
+  g_lim.tHighC10 = 400;
+  Rig r;
+  r.limitsFn = limitsFake;
+  r.cli = SyncClient();
+  r.begin();
+  r.run(1);  // registered
+  r.srv.down = -1;  // then heartbeats fail (no connection)
+  r.run(61 + 120);
+  auto hb = heartbeats(r);
+  CHECK(!hb.empty());
+  for (auto& b : hb) CHECK(hasLimits(b));
+  size_t failed = hb.size();
+  r.srv.down = 0;
+  r.run(30 * 60);
+  hb = heartbeats(r);
+  CHECK(hb.size() > failed + 2);
+  CHECK(hasLimits(hb[failed]));  // the first accepted one carries them
+  for (size_t i = failed + 1; i < hb.size(); ++i) CHECK(!hasLimits(hb[i]));
+  // Restart: in the first heartbeat again.
+  r.cli = SyncClient();
+  r.begin();
+  size_t before = heartbeats(r).size();
+  r.run(62);
+  hb = heartbeats(r);
+  CHECK(hb.size() > before && hasLimits(hb[before]));
+  // Without a source: never.
+  Rig n;
+  n.run(62 + 6 * 3600);
+  for (auto& b : heartbeats(n)) CHECK(!hasLimits(b));
 }
 
 // ---------- link status on the Cloud screen, fast heartbeat (D87) ----------

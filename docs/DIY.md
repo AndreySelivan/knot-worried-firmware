@@ -1,8 +1,8 @@
 # Knot Worried: build your own
 
 How to build a Knot Worried monitor from off-the-shelf modules and install the official firmware from a web
-browser. It applies to firmware 3.5.7 and newer. Pin numbers come from `firmware/central/src/board_pins.h`; the
-wiring is the same as in `docs/WIRING.md` (Russian).
+browser. It applies to firmware 3.5.7 and newer. The pin numbers and the wiring are in
+the [wiring guide](/wiring).
 
 ## 1. Supported hardware
 
@@ -179,12 +179,12 @@ the server.
 
 1. Open the **Cloud** screen, enter your e-mail, press **Link this device**.
 2. The server sends a letter (if it is not in the inbox, check the **Spam** folder). Open it and press
-   **Connect this yacht**.
+   **Connect this boat**.
 3. The screen shows "✔ Linked to <masked e-mail>". From now on the log, the daily summaries and the readings go to
    your account; firmware updates are offered there.
 4. The unit appears in your dashboard at <https://boat.selivanoff.com/app>; its firmware version is shown there too.
 
-If the screen says the device is linked to another account (HTTP 409), the yacht has to be deleted on the site by its
+If the screen says the device is linked to another account (HTTP 409), the boat has to be deleted on the site by its
 current owner first. **Unlink** (type `UNLINK`) forgets the link on the unit.
 
 ## 6. Updates
@@ -208,7 +208,7 @@ current owner first. **Unlink** (type `UNLINK`) forgets the link on the unit.
 - **Clear journal (new installation)** on the Log screen (type `CLEAR`): deletes every log record and starts a new
   epoch on the server; sensor values are written again as first ones. Settings, networks and the link stay.
 - **Erase Flash** in the web flasher removes everything, including the device key: the unit becomes a new device for
-  the server and has to be linked again (the old yacht deleted on the site first).
+  the server and has to be linked again (the old boat deleted on the site first).
 
 ## 8. Limitations
 

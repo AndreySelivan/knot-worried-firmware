@@ -6,7 +6,7 @@ parts from `PARTS.md`; `wiring-diagram.svg` shows all connections on one picture
 
 ## 1. Safety first
 
-- **DC only, 12–48 V.** The monitor is for the boat's battery system. **Never connect it to shore power or any
+- **DC only, for 12 V and 24 V boats.** The monitor is for the boat's battery system (48 V is an advanced build, see section 11). **Never connect it to shore power or any
   110/230 V AC wiring.**
 - **Always fit the 1 A fuse** in the positive wire, **as close to the battery + terminal as you can**. Its DC
   voltage rating must be at least 32 V DC on 12 V and 24 V systems and **at least 60 V DC on 48 V systems**
@@ -185,7 +185,7 @@ Same four bus wires as the clock and the INA226.
 
 ## 11. Step 7: power from the boat
 
-When everything works on the table, move the monitor into the sealed box and power it from the boat.
+When everything works on the table, move the monitor into its box and power it from the boat. The box is dust-protected, not waterproof: mount it above the bilge water level.
 
 ```
  battery + ──[fuse 1 A]──┬──[Schottky, optional]──── converter IN+
@@ -250,7 +250,7 @@ A reversed battery connection is the most common way to destroy a converter, the
 2. Disconnect the battery (take the fuse out), connect the board, put the fuse back in.
 3. Do **not** connect a USB cable to a computer while the board is powered from the converter (see below).
    Take the fuse out first if you need USB.
-4. Lead the cables through the glands and tighten them. Keep the antenna (or its cable) clear of metal.
+4. Lead the cables through the cable entries (and tighten the glands, if your box has them). Keep the antenna (or its cable) clear of metal.
 
 **Why not USB and the converter at the same time.** The board's `5V` pin is a power **input** that sits directly
 on the board's 5 V line, the same line the USB sockets feed (the board's 3.3 V regulator runs from it). On the
@@ -276,7 +276,7 @@ DDR-15L-5 (for 24 V and 48 V) is rated up to **75 V input**: use it only on syst
 ## 12. Link it to your account
 
 **Cloud** screen: enter your e-mail, press **Link this device**, open the letter (check the Spam folder) and press
-**Connect this yacht**. The monitor appears in your dashboard at <https://boat.selivanoff.com/app>.
+**Connect this boat**. The monitor appears in your dashboard at <https://boat.selivanoff.com/app>.
 
 ## 13. Calibration
 

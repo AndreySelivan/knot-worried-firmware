@@ -250,6 +250,7 @@ void handleConfigPost() {
   if (const char* why = c.validate()) { sendText(400, String("Not saved: ") + why + "."); return; }
   String r;
   bool ok = sensors::request(sensors::CmdType::SetConfig, r, 0, 0, &c);
+  if (ok) cloud::limitsChanged();
   sendText(ok ? 200 : 503, r);
 }
 

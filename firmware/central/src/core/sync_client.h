@@ -124,6 +124,22 @@ struct SensorSnapshot {
 std::string sensorsJson(const SensorSnapshot& s);
 std::string milliText(int32_t milli, int decimals);  // 12345, 2 -> "12.35"
 
+// Heartbeat "limits" object (D105): alarm thresholds and channel names from the current settings. Sent in the first
+// accepted heartbeat after start, when its text changes (Sensors page, serial, a sensor connected or gone) and
+// again every 6 hours; other heartbeats leave it out (the server keeps the last one it received).
+constexpr uint32_t kLimitsRefreshMs = 6UL * 60 * 60 * 1000;
+constexpr uint8_t kLimitsMaxTemps = 8;
+struct LimitsSnapshot {
+  bool hasVolt = false;          // V1 connected
+  int32_t vLowMv = 0, vHighMv = 0;
+  uint8_t temps = 0;             // connected temperature sensors
+  uint8_t tempCh[kLimitsMaxTemps] = {};  // their channel numbers, 1..8
+  int32_t tLowC10 = 0, tHighC10 = 0;     // one pair for all channels, 0.1 C
+};
+// {"v_low":n,"v_high":n,"temps":[{"ch":n,"name":"Tn","low":n,"high":n}]}: voltage with 2 decimals, temperature
+// with 1; v_low / v_high without V1, "temps" without temperature sensors ({} when nothing is connected).
+std::string limitsJson(const LimitsSnapshot& l);
+
 struct Deps {
   ykv::KvStore* kv = nullptr;          // main NVS: ym-cloud/*
   ycred::CredStore* creds = nullptr;   // CRED_SERVER_TOKEN = the device key
@@ -134,6 +150,7 @@ struct Deps {
   const char* deviceId = "";  // "YM-" + 12 hex from the MAC; sent in lower case
   const char* fw = "";
   void (*sensors)(SensorSnapshot& out) = nullptr;  // heartbeat snapshot; nullptr = all null
+  void (*limits)(LimitsSnapshot& out) = nullptr;   // heartbeat "limits"; nullptr = never sent
   // Update contract v1: heartbeat "ota" object (JSON text, "" = leave it out) and the answer of each accepted
   // heartbeat (its "update" object is read by core/net_update).
   std::string (*otaJson)() = nullptr;
@@ -164,6 +181,8 @@ class SyncClient {
   bool goodLink(uint64_t nowMs, const LinkInput& in);  // updates the signal timer
   // "Check now" on the Update screen: a heartbeat on the next tick (registered, station, internet, time).
   void requestHeartbeat() { hbNow_ = true; }
+  // Sensors page saved: if the limits differ from the last ones the server accepted, a heartbeat at once.
+  void limitsChanged();
   uint32_t heartbeatsOk() const { return heartbeatsOk_; }  // accepted heartbeats in this run
   const std::string& lastHeartbeatBody() const { return lastHbBody_; }  // no key: it travels in a header
   // Firmware download with this device's headers (the key never leaves the client).
@@ -221,6 +240,9 @@ class SyncClient {
   uint64_t fastFromMs_ = 0;
   bool heartbeatDone_ = false;
   uint32_t heartbeatsOk_ = 0;
+  bool limitsSent_ = false;      // the server accepted a heartbeat with "limits" in this run
+  std::string limitsLast_;       // its text
+  uint64_t limitsAtMs_ = 0;      // and when
 };
 
 }  // namespace ysync

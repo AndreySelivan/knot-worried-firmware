@@ -491,6 +491,30 @@ std::string sensorsJson(const SensorSnapshot& s) {
          "}";
 }
 
+std::string limitsJson(const LimitsSnapshot& l) {
+  std::string out = "{";
+  if (l.hasVolt) out += "\"v_low\":" + milliText(l.vLowMv, 2) + ",\"v_high\":" + milliText(l.vHighMv, 2);
+  if (l.temps) {
+    if (l.hasVolt) out += ",";
+    out += "\"temps\":[";
+    std::string low = milliText(l.tLowC10 * 100, 1), high = milliText(l.tHighC10 * 100, 1);
+    for (uint8_t i = 0; i < l.temps && i < kLimitsMaxTemps; ++i) {
+      std::string ch = std::to_string((unsigned)l.tempCh[i]);
+      if (i) out += ",";
+      out += "{\"ch\":" + ch + ",\"name\":\"T" + ch + "\",\"low\":" + low + ",\"high\":" + high + "}";
+    }
+    out += "]";
+  }
+  return out + "}";
+}
+
+void SyncClient::limitsChanged() {
+  if (!d_.limits) return;
+  LimitsSnapshot l;
+  d_.limits(l);
+  if (!limitsSent_ || limitsJson(l) != limitsLast_) hbNow_ = true;
+}
+
 Op SyncClient::doHeartbeat(uint64_t nowMs, const LinkInput& in) {
   std::string body = "{\"fw\":" + q(d_.fw) + ",\"uptime_s\":" + num(in.uptimeS) + ",\"rssi\":" +
                      std::to_string((int)in.rssi) + ",\"log_used_pct\":" + num(d_.log->usedPct()) +
@@ -499,6 +523,14 @@ Op SyncClient::doHeartbeat(uint64_t nowMs, const LinkInput& in) {
   SensorSnapshot snap;
   if (d_.sensors) d_.sensors(snap);
   body += ",\"sensors\":" + sensorsJson(snap);
+  std::string limits;  // "" = not in this heartbeat
+  if (d_.limits) {
+    LimitsSnapshot l;
+    d_.limits(l);
+    std::string j = limitsJson(l);
+    if (!limitsSent_ || j != limitsLast_ || nowMs - limitsAtMs_ >= kLimitsRefreshMs) limits = j;
+  }
+  if (!limits.empty()) body += ",\"limits\":" + limits;
   if (d_.otaJson) {
     std::string o = d_.otaJson();
     if (!o.empty()) body += ",\"ota\":" + o;
@@ -516,6 +548,11 @@ Op SyncClient::doHeartbeat(uint64_t nowMs, const LinkInput& in) {
     heartbeatAtMs_ = nowMs + heartbeatEveryMs_;
     lastSendUtc_ = in.utc;
     ++heartbeatsOk_;
+    if (!limits.empty()) {
+      limitsSent_ = true;
+      limitsLast_ = limits;
+      limitsAtMs_ = nowMs;
+    }
     ok(nowMs, r.status);
     if (d_.onHeartbeat) d_.onHeartbeat(r.body);
   } else if (!blockedAnswer(nowMs, r)) {
