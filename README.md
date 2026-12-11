@@ -4,7 +4,7 @@ Firmware for the **Knot Worried monitor**: a small do-it-yourself box for a boat
 water, battery voltage, temperature and humidity, keeps a log of what happened, and sends it to your account on
 <https://boat.selivanoff.com> when it has internet. It keeps working and logging without internet.
 
-This repository holds the source code of firmware version **3.5.10**, its tests, and the tools to build and sign it.
+This repository holds the source code of firmware version **3.6.0**, its tests, and the tools to build and sign it.
 It is released under the MIT license (see `LICENSE`). The Knot Worried name and logo are not licensed under the MIT
 license.
 
@@ -37,7 +37,7 @@ The same guides are in this repository: `docs/DIY.md`, `docs/public/PARTS.md`, `
 |---|---|
 | YHDC HSTS016L 50 A (Hall current sensor, clips around a wire) | bilge pump current: when the pump runs and for how long (up to 2 pumps) |
 | two stainless-steel electrodes | water in the bilge |
-| INA226 module | battery voltage V1, 0–36 V |
+| INA226 module (up to 4) | battery voltages, 0–36 V; optionally a current through the module's own shunt |
 | ADS1115 (up to two) | more voltages V1–V4 through dividers (also 48 V systems), a second pump current |
 | DS18B20 (up to 8) | temperatures |
 | SHT31 / SHT4x | humidity and temperature inside the box |
@@ -48,10 +48,10 @@ Pins and wiring: `docs/DIY.md` (English) and `docs/WIRING.md` (Russian).
 ## What the firmware does
 
 - Writes a log of changes only: pump on/off (with run time and peak current), water appeared/gone, voltage and
-  temperature changes by a step, alarms, sensor faults. The log lives in the board's flash (about 190 000 records)
+  temperature changes by a step, a channel going out of its normal range and back, sensor faults. The log lives in the board's flash (about 190 000 records)
   and is uploaded to the server in batches.
-- Shows its own web page (English): status, history and CSV export, Wi-Fi networks, time, sensors and alarm limits,
-  log, cloud link, updates, reset. It works through the unit's own Wi-Fi access point and on the boat's network.
+- Shows its own web page (English): status, history and CSV export, Wi-Fi networks, time, sensors (a card for every
+  channel: name, Priority, normal range, words instead of numbers), log, cloud link, updates, reset. It works through the unit's own Wi-Fi access point and on the boat's network.
 - Links to your account by e-mail (Cloud screen) and sends a heartbeat with current readings every 5 minutes.
 - Installs firmware updates that are signed (see "Updates" below), checks itself after an update and goes back to the
   previous version by itself if the new one does not work.
@@ -59,6 +59,28 @@ Pins and wiring: `docs/DIY.md` (English) and `docs/WIRING.md` (Russian).
 How the code is organised: `docs/FIRMWARE_ARCHITECTURE.md` (Russian; an HTML copy is next to it). Design notes and
 decisions: `docs/DESIGN_NOTES.md` (Russian). Server protocol: `docs/SERVER_API.md`, log record types:
 `docs/EVENT_TYPES.json`, update file format: `docs/YMFW_FORMAT.md`.
+
+## What is new (3.5.11 to 3.6.0)
+
+- **Priority instead of "Pump"** (3.6.0). Every channel (voltage, current, temperature, humidity, water) has a
+  **Priority** tick box. On: the channel has a normal range, and the unit notes in its log when the value leaves it
+  and comes back; a current channel also counts pump runs and run time. Off: the value is only shown.
+- **The server decides about alarms** (3.6.0). The unit only says "out of range" and "back to normal". The server
+  tells you when a channel with Priority has been out of range for 10 minutes. Without internet the unit keeps
+  logging as before, and the server works through the log when it arrives.
+- **Names, "Show on dashboard" and words instead of numbers are set only on the unit's page** (3.6.0). A name can be
+  up to 32 bytes. Words are, for example, "Low / Check / OK" by voltage. The website shows what is set on the unit.
+  Names and words set on the website earlier are not copied to the unit: set them again on the unit after updating.
+- **Up to 25 channels and up to 4 INA226 modules** (3.6.0).
+- **Pump current through the INA226 shunt** (3.5.11), as an alternative to the clip-on sensor.
+- **A card for every channel** on the Sensors screen (3.5.13) and a tile for every channel on Status (3.5.14).
+- **Fixed channel ids for the server** (3.5.12): `ina1.v`, `clamp1.i`, `t1` and so on.
+- **The Update screen says why a new version was rolled back** (power lost, crash, watchdog, failed self-test).
+- **Going back to 3.5.x is safe:** 3.6.0 still writes the old settings, so pumps, limits and names (first 20 bytes)
+  stay. What 3.5.x does not know (words, long names, current ranges, INA226 #3 and #4) comes back when you return to
+  3.6.0.
+
+Details: `docs/DESIGN_NOTES.md` (D106–D111).
 
 ## Folders
 

@@ -29,4 +29,13 @@ bool Ina226::readBusUv(int32_t& uv) {
   return true;
 }
 
+bool Ina226::readShuntNv(int32_t& nv, bool& saturated) {
+  uint16_t raw;
+  if (!readReg(0x01, raw)) return false;
+  int16_t v = (int16_t)raw;
+  saturated = v == INT16_MAX || v == INT16_MIN;
+  nv = (int32_t)v * kInaShuntLsbNv;
+  return true;
+}
+
 }  // namespace ysens

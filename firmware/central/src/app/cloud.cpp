@@ -7,6 +7,7 @@
 #include <atomic>
 
 #include "../app_config.h"
+#include "../core/channel_snapshot.h"
 #include "../core/log_types.h"
 #include "../core/settings.h"
 #include "../platform/https_transport.h"
@@ -87,7 +88,8 @@ String claimText(const ysync::Status& s) {
 
 }  // namespace
 
-// Heartbeat "sensors": channel 1 of current / voltage, T1, humidity, bilge water (D80). Read at send time only.
+// Heartbeat "sensors": channel 1 of current / voltage, T1 (or the SHT enclosure temperature without DS18B20, D107),
+// humidity, bilge water (D80). Read at send time only.
 void sensorSnapshot(ysync::SensorSnapshot& o) {
   sensors::Snapshot s = sensors::snapshot();
   const ysens::WaterView& w = s.water;
@@ -95,12 +97,12 @@ void sensorSnapshot(ysync::SensorSnapshot& o) {
   o.wet = w.state == ysens::WaterState::Wet;
   o.hasCurrent = s.amps[0].valid;
   o.currentMa = s.amps[0].value;
-  o.hasPump = s.amps[0].valid || s.pumpRunning[0];  // saturated sensor: no value, but the pump runs
+  // Saturated sensor: no value, but the pump runs. Pump 1 not marked as a pump (D108): null.
+  o.hasPump = (s.amps[0].valid || s.pumpRunning[0]) && s.cc.prioOn(ysens::chanOfCur(s.cc.pump1(s.cfg)));
   o.pumpOn = s.pumpRunning[0];
   o.hasVoltage = s.volt[0].valid;
   o.voltageMv = s.volt[0].value;
-  o.hasTemp = s.temp[0].valid;
-  o.tempMc = s.temp[0].value;
+  ysync::pickTemp(s.temps, s.temp[0].valid, s.temp[0].value, s.enclosure.valid, s.enclosure.value, o);
   o.hasHumidity = s.rh.valid;
   o.humidityMilli = s.rh.value;
 }
@@ -117,6 +119,30 @@ void limitsSnapshot(ysync::LimitsSnapshot& o) {
     if (s.tempPresence[i] == ysens::Presence::Present) o.tempCh[o.temps++] = (uint8_t)(i + 1);
   o.tLowC10 = s.cfg.tempLowC10;
   o.tHighC10 = s.cfg.tempHighC10;
+}
+
+// Heartbeat "chd" / "chv" (D108, D111): every listed channel in description order with its journal source,
+// Priority, norm, shunt, pump thresholds, name, show, words and value; "chv.o" and "lh" from the log in one moment.
+void channelsSnapshot(ysync::ChannelsSnapshot& o) {
+  using namespace ysens;
+  sensors::Snapshot s = sensors::snapshot();
+  static ChannelLabels labels;  // t_sync only; ~3.7 KB off its stack
+  sensors::channelLabels(labels);
+  EdgeSet edges;
+  log_task::edgeState(edges, o.lh);
+  o.n = 0;
+  for (uint8_t i = 0; i < kChanCount && o.n < ysync::kChannelsMax; ++i) {
+    if (!s.listed[i]) continue;
+    ChanId id = (ChanId)i;
+    ysync::ChannelEntry& e = o.e[o.n++];
+    bool internal = chanType(id) == 'i' &&
+                    s.currentSource[chanSlot(id, s.cfg, s.v1Ina)] == CurrentSource::InternalAdc;  // D66
+    describeChannel(id, s.cfg, s.cc, &labels, s.v1Ina, internal, e);
+    Reading r = sensors::channelValue(s, id);
+    e.valid = r.valid;
+    e.value = r.value;
+    e.out = edges.out(e.src);
+  }
 }
 
 String serverUrl() { return String(http.base()); }
@@ -142,6 +168,7 @@ bool begin(const char* deviceId) {
   d.fw = YM_FW_VERSION;
   d.sensors = sensorSnapshot;
   d.limits = limitsSnapshot;
+  d.channels = channelsSnapshot;
   d.otaJson = ota::heartbeatOta;
   d.onHeartbeat = ota::onHeartbeat;
   ota::attachServer(http.base());
@@ -286,6 +313,9 @@ bool handleCommand(const String& line, Print& out) {
              s.conflict ? " (409: linked to another account)" : s.blocked ? " (403: blocked by the server)" : "",
              claimText(s).c_str(), s.connected ? "connected" : "not connected", s.goodLink ? "yes" : "no",
              (unsigned long)s.heartbeatEveryS);
+  out.printf("[cloud] channels (%s): %s\n", s.channelsV == 2 ? "v2, D111" : "D108", !s.channels ? "server does not ask for them (heartbeat as 3.5.11)"
+                                                 : s.channelsSent ? (String("description stored, rev ") + s.channelsRev).c_str()
+                                                                  : "server knows channels, description not stored yet");
   out.printf("[cloud] unsent %lu, last send %s, last status %d, retry in %lu s\n", (unsigned long)s.unsent,
              s.lastSendUtc ? time_svc::iso(s.lastSendUtc).c_str() : "never", s.lastStatus,
              (unsigned long)s.retryInS);

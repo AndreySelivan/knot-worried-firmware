@@ -32,15 +32,31 @@ th{color:var(--muted);font-weight:600}.tbl{overflow-x:auto}.msg{margin-top:6px;f
 .ind.on{background:#0e5a2a;border-color:#0a3d1c}.ind.off{background:#4a4f54;border-color:#2e3236}
 #s-cloud .lst{font-size:26px;font-weight:800;margin:4px 0 12px;overflow-wrap:anywhere}#s-cloud .lst.ok{color:var(--ok)}#s-cloud .lst.warn{color:var(--warn)}
 .pill{display:inline-block;padding:1px 8px;border-radius:99px;background:var(--soft);font-size:12px}
+#s-status{font-size:17px}#s-status .muted,#s-status .label{font-size:16px}#s-status h2{font-size:21px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.tile{border:2px solid var(--line);border-radius:14px;padding:14px;background:var(--soft);min-width:0}
+.tile .tn{font-size:20px;font-weight:700;overflow-wrap:anywhere}.tile .tv{font-size:32px;font-weight:800;margin-top:4px;overflow-wrap:anywhere}
+.tile .tp{font-size:16px;color:var(--muted);margin-top:6px}.tiles .none{font-size:18px;margin:0}
+.tile.t-ok{border-color:var(--ok);background:rgba(22,114,69,.10)}.tile.t-warn{border-color:var(--warn);background:rgba(164,90,0,.14)}
+.tile.t-bad{border-color:var(--bad);background:rgba(179,38,30,.16)}.tile.t-bad .tv{color:var(--bad)}.tile.t-neu .tv{color:var(--muted);font-size:24px}
+#s-sensors{font-size:17px}#s-sensors .muted,#s-sensors .msg,#s-sensors .hint,#s-sensors table,#s-sensors .label{font-size:16px}
+#s-sensors h2{font-size:21px}#s-sensors h3{font-size:18px}.hint{color:var(--muted);margin:4px 0 8px}
+#s-sensors button,#s-sensors summary{min-height:48px;font-size:17px}#s-sensors summary{display:flex;align-items:center;cursor:pointer;font-weight:600;padding:4px 0}
+#s-sensors input,#s-sensors select{font-size:17px;min-height:48px}#s-sensors input[type=checkbox],#s-sensors input[type=radio]{width:24px;height:24px;min-height:0;vertical-align:middle;margin-right:8px}
+.f{display:block;margin:10px 0}.f>span{display:block;color:var(--muted);font-size:16px;margin-bottom:2px}.f input,.f select{width:100%;max-width:340px}
+.ck{display:flex;align-items:center;min-height:48px;font-size:17px}
+.dev{border:2px solid var(--acc);border-radius:14px;padding:12px;margin:0 0 16px;background:var(--card)}.dev>h2{margin:0 0 4px}
+.dev.nf{border-color:#9aa3ab;background:var(--soft)}.dev.nf h2,.dev.nf .dst{color:var(--muted)}
+.chc{border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0;background:var(--card)}.chc details{border-top:1px solid var(--line)}
+.chh{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;align-items:baseline}.chh .big{font-size:24px;font-weight:700}
+.sum .sr{display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line)}.sum .sr b{flex:1 1 140px;overflow-wrap:anywhere}
 </style></head><body>
 <header><b>Yacht Monitor</b> <span class="muted" id="hdr"></span>
 <nav id="nav"></nav></header>
 <main>
 
 <section id="s-status">
-<div class="card"><h2>Pump</h2><div class="grid" id="pumps"></div><p class="muted" id="today"></p></div>
-<div class="card"><h2>Bilge water</h2><div class="grid" id="waterStat"></div></div>
-<div class="card"><h2>Measurements</h2><div class="grid" id="meas"></div></div>
+<div class="card"><h2>Channels</h2><div class="tiles" id="tiles"></div></div>
 <div class="card"><h2>System</h2><div class="grid" id="sys"></div><p class="muted" id="sensorsState"></p></div>
 </section>
 
@@ -78,32 +94,23 @@ th{color:var(--muted);font-weight:600}.tbl{overflow-x:auto}.msg{margin-top:6px;f
 </section>
 
 <section id="s-sensors">
-<div class="card"><h2>Sources</h2><div class="tbl"><table><thead><tr><th>Channel</th><th>Read by</th><th>Limit</th><th>Now</th></tr></thead><tbody id="srcRows"></tbody></table></div>
-<p class="muted">V1: INA226 when found at start (not for 48 V systems), otherwise the divider on ADS1115 #1. Pump 1: ADS1115 #2 when found, otherwise the built-in ADC.</p></div>
-<div class="card"><h2>Voltage channels</h2>
-<div class="row"><label>System voltage</label><select id="nomV"><option>12</option><option>24</option><option>36</option><option>48</option></select><span class="muted">changing it resets the alarm thresholds</span></div>
-<div class="tbl"><table><thead><tr><th>Ch</th><th>On</th><th>Name</th><th>Low, mV</th><th>High, mV</th><th>Gain (ppm)</th><th>Offset, mV</th></tr></thead><tbody id="vRows"></tbody></table></div>
-<h3>Calibrate with a multimeter</h3><div class="row"><select id="calCh"><option value="1">V1</option><option value="2">V2</option><option value="3">V3</option><option value="4">V4</option></select><input id="calMv" type="number" placeholder="measured mV"><button class="sec" onclick="calibrate()">Calibrate gain</button></div><div class="msg" id="calMsg"></div></div>
-<div class="card"><h2>Pump current</h2>
-<div class="row"><label>Current channels</label><select id="iCh"><option>1</option><option>2</option></select></div>
-<div class="row"><label>On above, mA</label><input id="pOnMa" type="number"><label style="min-width:auto">for, ms</label><input id="pOnMs" type="number"></div>
-<div class="row"><label>Off below, mA</label><input id="pOffMa" type="number"><label style="min-width:auto">for, ms</label><input id="pOffMs" type="number"></div>
-<div class="row"><label>With built-in ADC: on / off, mA</label><input id="pOnMaI" type="number"><input id="pOffMaI" type="number"></div>
-<div class="row"><label>Long run after, min</label><input id="pLong" type="number"></div>
-<div class="row"><button class="sec" onclick="zero()">Calibrate zero (pump off)</button><span class="muted" id="zeroInfo"></span></div><div class="msg" id="zMsg"></div></div>
-<div class="card"><h2>Bilge water sensor</h2><div class="grid" id="wGrid"></div>
-<div class="row"><label>Sensor</label><select id="wOn"><option value="1">On</option><option value="0">Off</option></select></div>
-<div class="row"><label>Check every, s (1-10)</label><input id="wPer" type="number" min="1" max="10"></div>
-<div class="row"><label>Water below, ohm</label><input id="wWet" type="number"><label style="min-width:auto">dry above, ohm</label><input id="wDry" type="number"></div>
-<div class="row"><label>Water after, s</label><input id="wOnD" type="number"><label style="min-width:auto">dry after, s</label><input id="wOffD" type="number"></div>
-<p class="muted">Salt water reads hundreds of ohm, fresh water a few to tens of kilo-ohm. Electrodes are powered only for about 2 ms per check, in both directions.</p></div>
-<div class="card"><h2>Temperature and recording</h2>
-<div class="row"><label>Temperature alarm, 0.1 °C</label><input id="tLow" type="number"><input id="tHigh" type="number"></div>
-<div class="row"><label>Record voltage step, mV (default 200)</label><input id="stMv" type="number"></div>
-<div class="row"><label>Record temperature step, m°C</label><input id="stMc" type="number"></div>
-<div class="row"><label>Minimum gap per channel, s (default 60)</label><input id="gap" type="number"></div>
-<div class="row"><label>Logging profile</label><select id="prof"><option value="work">work (default)</option><option value="debug">debug (all events, for development)</option></select></div>
-<button onclick="saveSensors()">Save sensor settings</button><div class="msg" id="sMsg"></div></div>
+<div class="card"><h2>All channels</h2><div id="allRows" class="sum"></div></div>
+<div class="card"><h2>System</h2>
+<label class="f"><span>System voltage</span><select id="nomV"><option>12</option><option>24</option><option>36</option><option>48</option></select></label>
+<p class="hint">Changing it resets the voltage alarm limits.</p>
+<p class="hint" id="mainLine"></p>
+<button onclick="saveSys()">Save</button> <span class="msg" id="sysMsg"></span></div>
+<div id="devs"></div>
+<details class="card"><summary>Recording and alarms</summary>
+<label class="f"><span>Record voltage step, mV (default 200)</span><input id="stMv" type="number"></label>
+<label class="f"><span>Record temperature step, m°C (default 500)</span><input id="stMc" type="number"></label>
+<label class="f"><span>Minimum gap per channel, s (default 60)</span><input id="gap" type="number"></label>
+<label class="f"><span>Pump long run alarm after, min (current channels with Priority)</span><input id="pLong" type="number"></label>
+<label class="f"><span>Logging profile</span><select id="prof"><option value="work">work (default)</option><option value="debug">debug (all events, for development)</option></select></label>
+<button onclick="saveRec()">Save</button> <span class="msg" id="recMsg"></span></details>
+<div class="card"><h2>Channels for the server</h2>
+<p class="muted">Each channel goes to the server under its permanent id with the name, Priority, normal range, words and "show on dashboard" set in its card above. A current channel with Priority counts its own pump runs and run time.</p>
+<p id="chSrv" class="hint"></p><div id="chRows"></div></div>
 </section>
 
 <section id="s-log">
@@ -132,7 +139,7 @@ th{color:var(--muted);font-weight:600}.tbl{overflow-x:auto}.msg{margin-top:6px;f
 <div class="row" id="cForm"><input id="cEmail" type="email" placeholder="owner@example.com" autocomplete="email" oninput="cEdited=true;cBtn()"><button id="cLink" class="big" onclick="claim()">Link this device</button></div>
 <div class="msg" id="cMsg"></div></div>
 <div class="card"><h2>Unlink</h2><p>Erases the link state on this device only. Nothing is sent to the server: to remove the link there, remove this yacht on the website. Type UNLINK to confirm.</p>
-<div class="row"><input id="cWord" placeholder="UNLINK"><button class="danger big" onclick="unlink()">Unlink</button></div><div class="msg" id="uMsg"></div></div>
+<div class="row"><input id="cWord" placeholder="UNLINK"><button class="danger big" onclick="unlink()">Unlink</button></div><div class="msg" id="ulMsg"></div></div>
 </section>
 
 <section id="s-reset">
@@ -157,9 +164,8 @@ const fmtT=t=>t?new Date(t*1000).toLocaleString():'unknown';
 const dur=s=>{s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?h+' h '+m+' min':m?m+' min '+s%60+' s':s+' s'};
 const num=(v,d,u)=>v===null||v===undefined?'—':(v/1000).toFixed(d)+u;
 const TRUST=['unconfirmed','set manually','NTP'];
-const WSTATE={dry:'Dry',wet:'WATER',fault:'Sensor fault',unknown:'Unknown'};
-const fmtOhm=r=>r>=1e6?(r/1e6).toFixed(1)+' MΩ':r>=1000?(r/1000).toFixed(1)+' kΩ':r+' Ω';
 const toUtc=v=>v?Math.floor(new Date(v).getTime()/1000):0;
+const noSig=p=>p.sensor=='missing'||p.sensor=='lost';
 function stat(l,v,c){return '<div class="stat"><div class="label">'+esc(l)+'</div><div class="value '+(c||'')+'">'+v+'</div></div>'}
 function show(t){tab=t;document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id=='s-'+t));document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t==t));
 const f=LOAD[t];if(f)f()}
@@ -167,21 +173,26 @@ const LOAD={status:status,history:()=>{if(!$('hRows').innerHTML)histLoad(true);s
 function navDraw(){$('nav').innerHTML=TABS.map(t=>'<button data-t="'+t[0]+'" onclick="show(\''+t[0]+'\')">'+t[1]+'</button>').join('')}
 navDraw();
 
+// ---- Status: one tile per channel switched on, in the order of the Sensors page (D109, D111 section 12) ----
+// With Priority: green in norm, red out of norm (exactly the server's "chv.o" bit), yellow for the hardware
+// (beyond sensor range, lost). Without Priority: neutral with the value, yellow only for the hardware.
+const TWARN={'beyond sensor range':1,lost:1},TNEU={'no signal':1,'not found':1,waiting:1,off:1};
+function tileCls(c){if(!c.dev.found||TNEU[c.state])return 'neu';if(TWARN[c.state])return 'warn';if(!c.prio)return 'neu';return c.out?'bad':'ok'}
+const tileVal=c=>c.t=='w'?(c.v===null||c.v===undefined?'—':c.v?'wet':'dry'):cv(c);
+function tile(c){const cl=tileCls(c),ns=!c.dev.found||TNEU[c.state],w=ns?null:wordOf(c);
+return '<div class="tile t-'+cl+'"><div class="tn">'+esc(nm(c))+'</div><div class="tv">'+(ns?'no signal':w!==null?esc(w)+' <small>'+tileVal(c)+'</small>':tileVal(c))+'</div>'+(!ns&&TWARN[c.state]?'<div class="tp">'+esc(c.state)+'</div>':'')+(c.t=='i'&&c.prio?'<div class="tp">'+(c.runsFromDay?'Today: ':'Since start: ')+c.runsToday+(c.runsToday==1?' run, ':' runs, ')+dur(c.secToday)+'</div>':'')+'</div>'}
+// On, and its device found (or the channel seen since start): a module that is not fitted gives no tile.
+function tilesHtml(k){const on=allCh(k).filter(c=>c.on&&(c.dev.found||c.listed));return on.length?on.map(tile).join(''):'<p class="none">No channels are on. Turn them on in Sensors.</p>'}
 async function status(){try{st=await get('/api/status')}catch(e){$('hdr').textContent='offline';return}
 const s=st.sensors;$('hdr').textContent=st.deviceId+' · '+st.firmware;
-$('pumps').innerHTML=s.pumps.map(p=>stat('Pump '+p.ch,p.running?'Running '+dur(p.runS):'Stopped',p.running?'ok':'')+stat('Current '+p.ch,num(p.ma,2,' A'))).join('');
-const d=s.today;$('today').textContent='Today (UTC): pump 1 started '+d.pumpCount[0]+' times, ran '+dur(d.pumpSec[0])+(s.pumps.length>1?'; pump 2: '+d.pumpCount[1]+' times, '+dur(d.pumpSec[1]):'')+(d.vMin!==null?'. V1 '+(d.vMin/1000).toFixed(2)+'–'+(d.vMax/1000).toFixed(2)+' V':'');
-let m=s.volt.map(v=>stat('V'+v.ch+' '+v.name,v.noVolt?'No voltage':num(v.mv,2,' V'),v.alarm?'bad':v.noVolt?'warn':''));
-m=m.concat(s.temps.map(t=>stat('Temperature T'+t.n,t.state=='lost'?'lost':num(t.mc,1,' °C'),t.alarm?'bad':t.state=='lost'?'warn':'')));
-const wt=s.water;$('waterStat').innerHTML=!wt.fitted?stat('Sensor','not fitted'):!wt.on?stat('Sensor','off'):stat('State',WSTATE[wt.state]+(wt.state=='wet'?' for '+dur(wt.wetForS):''),wt.state=='wet'?'bad':wt.state=='fault'?'warn':'ok')+stat('Resistance',wt.rw===null?(wt.state=='fault'?'—':'open'):fmtOhm(wt.rw))+stat('Today',d.waterCount?d.waterCount+' times, '+dur(d.waterSec):'no water');
-m.push(stat('Humidity',num(s.rh,0,' %')));m.push(stat('Enclosure',num(s.enclosure,1,' °C')));$('meas').innerHTML=m.join('');
 const w=st.wifi,a=st.ap;
 $('sys').innerHTML=stat('Wi-Fi',w.connected?esc(w.ssid)+' ('+w.rssi+' dBm)':'not connected',w.connected?'ok':'warn')+stat('Address',w.connected?w.ip:'—')+
 stat('Access point',a.on?esc(a.ssid)+(a.secured?' (WPA2)':' (open)'):'off')+stat('Time',fmtT(st.time.utc),st.time.trust?'':'warn')+stat('Time source',TRUST[st.time.trust]+(st.time.rtc?'':' · no RTC'))+
 stat('Log',st.log.fillPct+' % · '+st.log.profile)+stat('Uptime',dur(st.uptime))+stat('Free memory',Math.round(st.heap/1024)+' KB');
 const p=s.presence,ps=x=>x=='ok'?'ok':x=='missing'?'not found':x;
 $('sensorsState').textContent='Sensors: voltage ADC '+ps(p.adsVolt)+', current ADC '+ps(p.adsCurrent)+', DS18B20 '+p.temps+', humidity '+ps(p.sht)+'.';
-if(tab=='update')upd()}
+if(tab=='update')upd();
+if(tab=='status')try{$('tiles').innerHTML=tilesHtml(await get('/api/sensors/cards'))}catch(e){}}
 function upd(){const o=st.ota,v=o.server,bad=/rejected|failed|rolled/.test(v.state);$('oGrid').innerHTML=stat('Version',esc(st.firmware))+stat('Partition',esc(o.running))+stat('State',esc(o.state))+(o.last?stat('Last update',esc(o.last)):'');
 const latest=!v.at?'no heartbeat yet':!v.answer?'not reported by the server':!v.available?'nothing newer':esc(v.version)+(v.allowed?' · allowed':' · not allowed'),pct=v.total?' · '+Math.min(100,Math.round(v.received*100/v.total))+' %':'';
 $('uGrid').innerHTML=stat('Latest on server',latest,v.available&&v.allowed?'ok':'')+stat('Update state',esc(v.state)+pct)+(v.result?stat('Last result',esc(v.result),bad?'warn':'ok'):'')+(v.bad?stat('Rolled back, skipped',esc(v.bad),'warn'):'');
@@ -214,20 +225,130 @@ $('ntpOn').value=t.ntpOn?1:0;$('ntpSrv').value=t.server}catch(e){$('tMsg').textC
 function setTime(){act('tMsg',async()=>{const t=await post('/api/time',{utc_ms:Date.now()});time();return t})}
 function saveNtp(){act('ntpMsg',async()=>{const t=await post('/api/time/ntp',{on:$('ntpOn').value,server:$('ntpSrv').value});time();return t})}
 
-async function sensors(){try{cfg=await get('/api/sensors/config')}catch(e){$('sMsg').textContent=e.message;return}
-$('nomV').value=cfg.nominalV;$('iCh').value=cfg.currentChannels;
-$('vRows').innerHTML=cfg.volt.map((v,i)=>'<tr><td>V'+(i+1)+'</td><td><input type="checkbox" id="ven'+i+'" '+(i==0?'checked disabled':(cfg.voltEnabled>>i&1?'checked':''))+'></td><td>'+(i==0?'Pump supply (fixed)':'<input id="vnm'+i+'" maxlength="20" value="'+esc(v.name)+'">')+'</td><td><input type="number" id="vlo'+i+'" value="'+v.low+'"></td><td><input type="number" id="vhi'+i+'" value="'+v.high+'"></td><td><input type="number" id="vga'+i+'" value="'+v.gain+'"></td><td><input type="number" id="vof'+i+'" value="'+v.offset+'"></td></tr>').join('');
-$('wOn').value=cfg.waterOn;$('wPer').value=cfg.waterPeriodS;$('wWet').value=cfg.waterWetOhm;$('wDry').value=cfg.waterDryOhm;$('wOnD').value=cfg.waterOnDelayS;$('wOffD').value=cfg.waterOffDelayS;$('pOnMaI').value=cfg.pumpOnMaInt;$('pOffMaI').value=cfg.pumpOffMaInt;sources();$('pOnMa').value=cfg.pumpOnMa;$('pOnMs').value=cfg.pumpOnMs;$('pOffMa').value=cfg.pumpOffMa;$('pOffMs').value=cfg.pumpOffMs;$('pLong').value=cfg.pumpLongMin;
-$('tLow').value=cfg.tempLow;$('tHigh').value=cfg.tempHigh;$('stMv').value=cfg.stepMv;$('stMc').value=cfg.stepMc;$('gap').value=cfg.gapS;$('prof').value=cfg.profile;
-$('zeroInfo').textContent='zero: '+cfg.zero.slice(0,cfg.currentChannels).map(z=>(z/1e6).toFixed(4)+' V').join(', ')}
-function saveSensors(){act('sMsg',async()=>{let en=1;const d={currentChannels:$('iCh').value,pumpOnMa:$('pOnMa').value,pumpOnMs:$('pOnMs').value,pumpOffMa:$('pOffMa').value,pumpOnMaInt:$('pOnMaI').value,waterOn:$('wOn').value,waterPeriodS:$('wPer').value,waterWetOhm:$('wWet').value,waterDryOhm:$('wDry').value,waterOnDelayS:$('wOnD').value,waterOffDelayS:$('wOffD').value,pumpOffMaInt:$('pOffMaI').value,pumpOffMs:$('pOffMs').value,pumpLongMin:$('pLong').value,tempLow:$('tLow').value,tempHigh:$('tHigh').value,stepMv:$('stMv').value,stepMc:$('stMc').value,gapS:$('gap').value};
-for(let i=0;i<4;i++){if(i&&$('ven'+i).checked)en|=1<<i;const p='v'+(i+1)+'_';d[p+'low']=$('vlo'+i).value;d[p+'high']=$('vhi'+i).value;d[p+'gain']=$('vga'+i).value;d[p+'offset']=$('vof'+i).value;if(i)d[p+'name']=$('vnm'+i).value}
-d.voltEnabled=en;let t;if(+$('nomV').value!=cfg.nominalV){t=await post('/api/sensors/config',{nominalV:$('nomV').value});await sensors();return t+' Thresholds set for '+$('nomV').value+' V; check and save again.'}
-t=await post('/api/sensors/config',d);if($('prof').value!=cfg.profile)await post('/api/log/settings',{profile:$('prof').value});await sensors();return t})}
-async function sources(){try{const s=(await get('/api/sensors'));const r=[];s.sources.volt.forEach((v,i)=>{if(v.name!='none'||i==0){const m=s.volt.find(x=>x.ch==i+1);r.push('<tr><td>V'+(i+1)+'</td><td>'+esc(v.name)+'</td><td>'+(v.limitMv?'0–'+v.limitMv/1000+' V':'—')+'</td><td>'+(m?num(m.mv,2,' V'):'—')+'</td></tr>')}});
-s.sources.current.forEach((c,i)=>{if(c.name!='none'||i==0){const p=s.pumps.find(x=>x.ch==i+1);r.push('<tr><td>Pump '+(i+1)+' current</td><td>'+esc(c.name)+'</td><td>'+(c.limitMa?c.limitMa/1000+' A':'—')+'</td><td>'+(p?num(p.ma,2,' A'):'—')+(c.nodeUv?' (node '+(c.nodeUv/1e6).toFixed(4)+' V)':'')+'</td></tr>')}});$('srcRows').innerHTML=r.join('');const w=s.water;$('wGrid').innerHTML=stat('State',w.fitted?WSTATE[w.state]:'not fitted',w.state=='wet'?'bad':w.state=='fault'?'warn':'')+stat('Resistance',w.rw===null?(w.state=='fault'?'—':'open'):fmtOhm(w.rw))+stat('V1 (A high)',(w.v1/1e6).toFixed(3)+' V')+stat('V2 (B high)',(w.v2/1e6).toFixed(3)+' V')}catch(e){}}
-function zero(){act('zMsg',async()=>{const t=await post('/api/sensors/zero');sensors();return t})}
-function calibrate(){act('calMsg',async()=>{const t=await post('/api/sensors/calibrate',{ch:$('calCh').value,ref_mv:$('calMv').value});sensors();return t})}
+// ---- Sensors page by device (D109) ----
+let cards=null;
+const ex=x=>'0x'+x.toString(16);
+const kk=id=>id.replace('.','_');
+const PRIOHINT='On: the normal range applies and alarms are formed; the server e-mails you after 10 min out of range. Off: the value is only shown.';
+const ST={found:['found','ok'],'not found':['not found','muted'],'beyond sensor range':['beyond sensor range','warn'],'no signal':['no signal','warn'],off:['off','muted'],alarm:['out of normal range','bad'],'no voltage':['no voltage','warn'],waiting:['waiting…','muted'],lost:['lost','warn']};
+const stTxt=c=>{const t=(ST[c.state]||[c.state,''])[0];return c.prio===false&&c.state=='found'?t+' · value only':t},stCls=c=>(ST[c.state]||['',''])[1];
+// Name on the page and the tiles: the channel's name, else its default name (table 4.1), as the server v2 shows it.
+const nm=c=>c.name||c.dname||c.id;
+const UNIT={v:' V',i:' A',t:' °C',h:' %'};
+function cv(c){if(c.v===null||c.v===undefined)return '—';return c.t=='v'?num(c.v,2,' V'):c.t=='i'?num(c.v,c.ina?3:2,' A'):c.t=='t'?num(c.v,1,' °C'):c.t=='h'?num(c.v,1,' %'):c.v?'WATER':'dry'}
+// Value as it goes to the server (rounded to the channel's decimals, half away from zero), milli.
+function rounded(v,d){const q=Math.pow(10,3-(d===undefined?3:d));return Math.sign(v)*Math.round(Math.abs(v)/q)*q}
+// Word for the value now (D111 section 5): water dry / wet; else the first state whose next bound is above it.
+function wordOf(c,w){w=w||c.words;if(!w||!w.t||!w.t.length||c.v===null||c.v===undefined)return null;if(c.t=='w')return w.t[c.v?1:0];
+const v=rounded(c.v,c.dec);let i=0;while(i<w.b.length&&v>=w.b[i])i++;return w.t[i]}
+const u8len=s=>encodeURIComponent(s).replace(/%[0-9A-F]{2}/g,'x').length;
+const allCh=k=>k.devices.reduce((a,d)=>a.concat(d.ch.map(c=>Object.assign({dev:d},c))),[]);
+function sumRow(c){const st=c.dev.found?c:{state:'not found'};return '<div class="sr"><b>'+esc(nm(c))+'</b><span id="sv_'+kk(c.id)+'">'+cv(c)+'</span><span id="ss_'+kk(c.id)+'" class="'+stCls(st)+'">'+stTxt(st)+'</span></div>'}
+const fld=(l,id,v,ex2)=>'<label class="f"><span>'+l+'</span><input id="'+id+'" '+(ex2||'type="number"')+' value="'+esc(v)+'"></label>';
+const ckb=(l,id,on,dis,ev)=>'<label class="ck"><input type="checkbox" id="'+id+'"'+(on?' checked':'')+(dis?' disabled':'')+(ev?' onchange="'+ev+'"':'')+'>'+l+'</label>';
+const det=(t,body)=>'<details><summary>'+t+'</summary>'+body+'</details>';
+const fx=(v,d)=>(v/1000).toFixed(d);
+const isT=c=>c.t=='t'&&c.id[0]=='t',isSht=c=>c.id.indexOf('sht')==0;
+// Default normal range when Priority is switched on with empty fields (D111 section 14), milli.
+function normDefault(c){if(c.t=='v'){const n=(cards&&cards.nominalV||12)*1000;return [n*0.9,n*1.25]}if(isT(c))return [-10000,60000];if(c.t=='t')return [0,50000];if(c.t=='h')return [20000,80000];return [null,null]}
+const nd=c=>c.t=='v'?2:c.t=='i'?2:1;
+const nstep=c=>c.t=='v'||c.t=='i'?'0.01':c.t=='h'?'1':'0.1';
+function normBox(c){const k=kk(c.id),u=UNIT[c.t];if(c.t=='w')return '<div class="hint">Normal: dry.</div>';
+const tc=isT(c)&&!c.own;let h='';
+if(isT(c))h+='<label class="ck"><input type="radio" name="tl_'+k+'" id="tc_'+k+'"'+(c.own?'':' checked')+'>Common range ('+(cards.tempLow/10)+'…'+(cards.tempHigh/10)+' °C)</label><label class="ck"><input type="radio" name="tl_'+k+'" id="to_'+k+'"'+(c.own?' checked':'')+'>Own range</label>';
+h+=fld('Normal from,'+u,'lo_'+k,c.hasLo?fx(c.lo,nd(c)):'','type="number" step="'+nstep(c)+'"'+(tc?' disabled':''))+fld('Normal up to,'+u,'hi_'+k,c.hasHi?fx(c.hi,nd(c)):'','type="number" step="'+nstep(c)+'"'+(tc?' disabled':''));
+h+='<div class="hint">'+(c.t=='i'?'Leave empty to count pump runs only.':'At least one bound. An empty field means no bound on that side.')+(c.limitMv==36000?' INA226 reads 0–36 V only.':'')+'</div>';
+return h}
+// Words instead of numbers: up to 4 rows "text / from value"; water: dry and wet.
+function wordsBox(c){const k=kk(c.id),w=c.words||{b:[],t:[]};let h='';
+if(c.t=='w')h+=fld('Word for dry','wt0_'+k,w.t[0]||'','maxlength="24"')+fld('Word for wet','wt1_'+k,w.t[1]||'','maxlength="24"');
+else for(let i=0;i<4;i++)h+='<div class="row">'+fld(i?'Word':'Word below the first bound','wt'+i+'_'+k,w.t[i]||'','maxlength="24" oninput="wPrev(\''+c.id+'\')"')+(i?fld('from, '+UNIT[c.t].trim(),'wb'+(i-1)+'_'+k,w.b[i-1]===undefined?'':fx(w.b[i-1],c.dec),'type="number" step="any" oninput="wPrev(\''+c.id+'\')"'):'')+'</div>';
+return h+'<div class="hint" id="wp_'+k+'">'+wPrevText(c,w)+'</div><div class="hint">Bounds rise; a text is 1–24 bytes. Empty: the number is shown.</div>'}
+function wPrevText(c,w){const x=wordOf(c,w);return x===null?'':'now: '+cv(c)+' → '+esc(x)+' · '+cv(c)}
+function wordsData(c){const k=kk(c.id),t=[],b=[];for(let i=0;i<4;i++){const x=val('wt'+i+'_'+k);if(x===undefined||x.trim()==='')break;t.push(x.trim());if(i&&c.t!='w')b.push(m1000(val('wb'+(i-1)+'_'+k)))}
+const d={wn:t.length<2?0:t.length};t.forEach((x,i)=>{if(d.wn)d['wt'+i]=x});if(d.wn)b.forEach((x,i)=>{d['wb'+i]=x});return d}
+function wPrev(id){const c=allCh(cards).find(x=>x.id==id),k=kk(id),d=wordsData(c),w={t:[],b:[]};for(let i=0;i<d.wn;i++){w.t.push(d['wt'+i]);if(i+1<d.wn)w.b.push(d['wb'+i])}$('wp_'+k).textContent=wPrevText(c,w).replace(/&amp;/g,'&')}
+function nmCount(k){const e=document.getElementById('nm_'+k),n=e?u8len(e.value.trim()):0;$('nc_'+k).textContent=n+' / 32 bytes'}
+// Priority switched on: empty norm fields get the default; the norm (and the pump block) show only with Priority.
+function prioCh(id){const c=allCh(cards).find(x=>x.id==id),k=kk(id),on=chk('pr_'+k);const nb=document.getElementById('nr_'+k);if(nb)nb.style.display=on?'block':'none';const pb=document.getElementById('pb_'+k);if(pb)pb.style.display=on?'block':'none';
+if(!on||c.t=='w'||c.t=='i')return;const lo=document.getElementById('lo_'+k),hi=document.getElementById('hi_'+k);if(!lo||!hi||lo.disabled||lo.value!==''||hi.value!=='')return;const d=normDefault(c);lo.value=fx(d[0],nd(c));hi.value=fx(d[1],nd(c))}
+function card(c){const k=kk(c.id),i=c.t=='i',v=c.t=='v',tt=isT(c),w=c.t=='w';
+let h='<div class="chc" id="cc_'+k+'"><div class="chh"><b>'+esc(nm(c))+' · '+esc(c.id)+'</b><span class="big" id="cv_'+k+'">'+cv(c)+'</span></div>';
+h+='<div>State: <b id="cs_'+k+'" class="'+stCls(c)+'">'+stTxt(c)+'</b>'+(i&&c.prio?' · <span id="cr_'+k+'">'+(c.running?'Running '+dur(c.runS):'Stopped')+'</span>':'')+'</div>';
+h+='<label class="f"><span>Name</span><input id="nm_'+k+'" value="'+esc(c.name)+'" placeholder="'+esc(c.dname||c.id)+'" oninput="nmCount(\''+k+'\')"></label><div class="hint">Shown here and on the server. <span id="nc_'+k+'">'+u8len(c.name||'')+' / 32 bytes</span></div>';
+if(v||i)h+='<div class="hint">Reported as: '+esc(c.as||'its own channel')+' · journal '+ex(c.src)+'</div>';
+if(v||i||w)h+=ckb('On','on_'+k,c.on,!c.canOff&&c.on)+(i&&c.main&&c.prio?'<div class="hint">Simple summary pump: always read.</div>':'');
+h+=ckb('Priority','pr_'+k,c.prio,false,"prioCh('"+c.id+"')")+'<div class="hint">'+PRIOHINT+(i?' + pump runs and run time are counted.':'')+'</div>';
+h+=ckb('Show on dashboard','sd_'+k,c.show!==false);
+h+='<div id="nr_'+k+'" style="display:'+(c.prio?'block':'none')+'"><b>Normal range</b>'+normBox(c)+'</div>';
+if(i)h+='<div id="pb_'+k+'" style="display:'+(c.prio?'block':'none')+'">'+det('Pump thresholds and delays',(c.internal?'<div class="hint">Built-in ADC: its own thresholds.</div>':'')+fld('Pump on above, A','on_a_'+k,fx(c.onMa,2),'type="number" step="0.01"')+fld('Pump off below, A','of_a_'+k,fx(c.offMa,2),'type="number" step="0.01"')+fld('On after, ms','on_t_'+k,c.onMs)+fld('Off after, ms','of_t_'+k,c.offMs))+'</div>';
+h+=det('Words instead of numbers',wordsBox(c));
+let st='';
+if(i&&c.ina)st+=fld('Shunt, mΩ','sh_'+k,c.shunt/1000,'type="number" step="0.001" min="0.1" oninput="shLim(\''+k+'\')"')+'<div class="hint" id="sl_'+k+'">limit '+(c.limitMa/1000).toFixed(2)+' A</div>'+ckb('Invert direction (IN+ / IN− the other way round)','iv_'+k,c.inv);
+if(w)st+=waterFields();
+if(st)h+=det('Settings',st);
+if(v)h+=det('Calibration',fld('Measured with a multimeter, V','cm_'+k,'','type="number" step="0.01"')+'<button class="sec" onclick="calV(\''+c.id+'\','+c.src+')">Calibrate</button> <span class="msg" id="ca_'+k+'"></span>'+fld('Gain (ppm)','ga_'+k,c.gain)+fld('Offset, mV','os_'+k,c.offset));
+if(i)h+=det('Calibration','<button class="sec" onclick="zeroCh(\''+c.id+'\','+c.src+')">Calibrate zero (pump off)</button> <span class="msg" id="cz_'+k+'"></span>'+fld('Measured with a clamp meter, A (load on)','cm_'+k,'','type="number" step="0.01"')+'<button class="sec" onclick="calI(\''+c.id+'\','+c.src+')">Calibrate gain</button> <span class="msg" id="ca_'+k+'"></span>'+fld('Gain (ppm)','ga_'+k,c.gain));
+let dg='';
+if(v)dg='Terminal before calibration: '+(c.rawUv/1e6).toFixed(3)+' V<br>Input limit: '+c.limitMv/1000+' V';
+if(i&&c.ina)dg='Shunt: '+(c.shuntNv>=0?'+':'')+(c.shuntNv/1e6).toFixed(3)+' mV'+(c.signedMa<-100?' (reversed: swap IN+ / IN− or tick Invert)':'')+'<br>Zero: '+(c.zero/1e6).toFixed(4)+' mV<br>Limit: '+(c.limitMa/1000).toFixed(2)+' A';
+if(i&&!c.ina)dg='Input: '+esc(c.input)+'<br>Node: '+(c.nodeUv/1e6).toFixed(4)+' V<br>Zero: '+(c.zero/1e6).toFixed(4)+' V<br>Limit: '+c.limitMa/1000+' A';
+if(tt)dg='ROM: '+esc(c.rom);
+if(dg)h+=det('Diagnostics','<p id="dg_'+k+'">'+dg+'</p>');
+return h+'<button onclick="saveCh(\''+c.id+'\')">Save</button> <span class="msg" id="m_'+k+'"></span></div>'}
+function waterFields(){if(!cfg)return '';return fld('Check every, s (1–10)','wPer',cfg.waterPeriodS)+fld('Water below, Ω','wWet',cfg.waterWetOhm)+fld('Dry above, Ω','wDry',cfg.waterDryOhm)+fld('Water after, s','wOnD',cfg.waterOnDelayS)+fld('Dry after, s','wOffD',cfg.waterOffDelayS)+'<div class="hint">Salt water reads hundreds of ohm, fresh water a few to tens of kilo-ohm.</div>'}
+const WIRE={temps:'Check the wiring (VCC, GND, DATA, 4.7 kΩ pull-up).',water:'Check the electrodes and their wires.'};
+function devBlock(d){const f=d.found;let h='<div class="dev'+(f?'':' nf')+'" id="dv_'+d.dev+'"><h2>'+esc(d.title)+(d.addr?' · '+esc(d.addr):'')+'</h2><div class="dst">'+(f?'● found':'○ '+esc(d.state))+'</div>';
+if(!f)return h+'<p>Not found. '+(WIRE[d.dev]||'Check the wiring (VCC, GND, SDA, SCL).')+'</p><button class="sec" onclick="probe(\''+d.dev+'\')">Check again</button> <span class="msg" id="pr_'+d.dev+'"></span></div>';
+h+=d.ch.map(card).join('');
+if(d.dev=='temps')h+='<div class="chc"><b>All DS18B20</b>'+fld('Common alarm below, °C','tLow',cards.tempLow/10,'type="number" step="0.1"')+fld('Common alarm above, °C','tHigh',cards.tempHigh/10,'type="number" step="0.1"')+'<button onclick="saveTemps()">Save</button> <span class="msg" id="tlMsg"></span><div class="hint">Each sensor keeps its T number across restarts (pinned to its ROM).</div><button class="sec" onclick="renumber()">Renumber (forget absent sensors)</button> <span class="msg" id="rnMsg"></span></div>';
+return h+'</div>'}
+function openSet(){const o=[];document.querySelectorAll('#s-sensors details[open]').forEach(e=>{const c=e.closest&&e.closest('.chc');o.push((c?c.id:'')+'|'+e.firstChild.textContent)});return o}
+function cardsDraw(k){cards=k;const open=openSet();
+$('allRows').innerHTML=allCh(k).map(sumRow).join('');$('devs').innerHTML=k.devices.map(devBlock).join('');$('nomV').value=k.nominalV;
+$('mainLine').innerHTML=mainLine(k);
+document.querySelectorAll('#s-sensors details').forEach(e=>{const c=e.closest&&e.closest('.chc');if(open.indexOf((c?c.id:'')+'|'+e.firstChild.textContent)>=0)e.open=true})}
+function cardsLive(k){cards=k;allCh(k).forEach(c=>{const x=kk(c.id),st=c.dev.found?c:{state:'not found'};const set=(id,t,cl)=>{const e=document.getElementById(id);if(e){e.textContent=t;if(cl!==undefined)e.className=cl}};
+set('sv_'+x,cv(c));set('ss_'+x,stTxt(st),stCls(st));set('cv_'+x,cv(c));set('cs_'+x,stTxt(c),stCls(c));if(c.t=='i'&&c.prio)set('cr_'+x,c.running?'Running '+dur(c.runS):'Stopped')})}
+let sTimer=0;
+async function sensors(){let k;try{k=await get('/api/sensors/cards');cfg=await get('/api/sensors/config')}catch(e){$('allRows').textContent=e.message;return}
+cardsDraw(k);$('stMv').value=cfg.stepMv;$('stMc').value=cfg.stepMc;$('gap').value=cfg.gapS;$('pLong').value=cfg.pumpLongMin;$('prof').value=cfg.profile;
+try{chShow(await get('/api/sensors'))}catch(e){}
+clearInterval(sTimer);sTimer=setInterval(async()=>{if(tab!='sensors'){clearInterval(sTimer);return}try{cardsLive(await get('/api/sensors/cards'))}catch(e){}},5000)}
+const val=id=>{const e=document.getElementById(id);return e?e.value:undefined};
+const chk=id=>{const e=document.getElementById(id);return e?(e.checked?1:0):undefined};
+const m1000=x=>x===undefined||x===''?undefined:Math.round(+x*1000);
+const m10=x=>x===undefined||x===''?undefined:Math.round(+x*10);
+function cardData(id){const c=allCh(cards).find(x=>x.id==id),k=kk(id),d={id:id};if(!c)return d;const put=(n,x)=>{if(x!==undefined&&x!=='')d[n]=x};
+const nmv=val('nm_'+k);if(nmv!==undefined)d.name=nmv.trim();const on=chk('on_'+k);if(on!==undefined&&(c.canOff||!c.on))put('on',on);
+put('prio',chk('pr_'+k));put('show',chk('sd_'+k));
+if(c.t!='w'){if(isT(c))put('own',chk('to_'+k));const lo=document.getElementById('lo_'+k),hi=document.getElementById('hi_'+k);
+if(lo&&hi&&!lo.disabled){d.hasLo=lo.value===''?0:1;d.hasHi=hi.value===''?0:1;put('lo',m1000(lo.value));put('hi',m1000(hi.value))}}
+if(c.t=='v'){put('gain',val('ga_'+k));put('offset',val('os_'+k))}
+if(c.t=='i'){put('onMa',m1000(val('on_a_'+k)));put('offMa',m1000(val('of_a_'+k)));put('onMs',val('on_t_'+k));put('offMs',val('of_t_'+k));put('gain',val('ga_'+k));if(c.ina){put('shunt',m1000(val('sh_'+k)));put('inv',chk('iv_'+k))}}
+Object.assign(d,wordsData(c));
+return d}
+function saveCh(id){const k=kk(id),c=allCh(cards).find(x=>x.id==id);act('m_'+k,async()=>{if(c&&c.t=='w')await post('/api/sensors/config',{waterOn:chk('on_'+k),waterPeriodS:val('wPer'),waterWetOhm:val('wWet'),waterDryOhm:val('wDry'),waterOnDelayS:val('wOnD'),waterOffDelayS:val('wOffD')});const t=await post('/api/sensors/channel',cardData(id));await sensors();return t})}
+function shLim(k){const r=+val('sh_'+k);$('sl_'+k).textContent=r>0?'limit '+(81.92/r).toFixed(2)+' A':''}
+// System card: the system voltage; the simple summary pump is the first current channel with Priority (D111).
+function mainLine(k){const c=allCh(k).find(x=>x.id==k.main);return 'Simple summary pump: '+(k.mainPrio&&c?esc(nm(c))+' ('+esc(c.id)+')':'none')+' (first current channel with Priority)'}
+function sysChanges(){const c=[],nv=$('nomV').value;
+if(+nv!=cards.nominalV)c.push(['/api/sensors/config',{nominalV:nv},'System voltage saved: '+nv+' V, voltage alarm limits set for it.']);return c}
+async function sysSave(){const c=sysChanges();if(!c.length)return 'No change';const out=[];for(const x of c){await post(x[0],x[1]);out.push(x[2])}await sensors();return out.join(' ')}
+function saveSys(){act('sysMsg',sysSave)}
+function saveTemps(){act('tlMsg',async()=>{const t=await post('/api/sensors/config',{tempLow:m10($('tLow').value),tempHigh:m10($('tHigh').value)});await sensors();return t})}
+function saveRec(){act('recMsg',async()=>{const t=await post('/api/sensors/config',{stepMv:$('stMv').value,stepMc:$('stMc').value,gapS:$('gap').value,pumpLongMin:$('pLong').value});if($('prof').value!=cfg.profile)await post('/api/log/settings',{profile:$('prof').value});await sensors();return t})}
+function probe(dev){act('pr_'+dev,async()=>{const t=await post('/api/sensors/probe');await sensors();return t})}
+function calV(id,src){const k=kk(id);act('ca_'+k,async()=>{const t=await post('/api/sensors/calibrate',{src:src,ref_mv:m1000(val('cm_'+k))});await sensors();return t})}
+function calI(id,src){const k=kk(id);act('ca_'+k,async()=>{const t=await post('/api/sensors/calibrate',{src:src,ref_ma:m1000(val('cm_'+k))});await sensors();return t})}
+function zeroCh(id,src){const k=kk(id);act('cz_'+k,async()=>{const t=await post('/api/sensors/zero',{src:src});await sensors();return t})}
+// ---- Channels for the server (D108, D111): what goes out; names, Priority, norms and words are in the cards ----
+let chList=[];
+const SRV={v2:'v2 (names, Priority, normal ranges and words from this board)',D108:'D108 (older server: names cut to 20 bytes, no words)',none:'none (the server does not ask for channels)'};
+function chRow(c){const i=c.t=='i',id=esc(c.id),val2=c.t=='w'?(c.v===null?'—':c.v?'wet':'dry'):c.t=='v'?num(c.v,2,' V'):i?num(c.v,c.ina?3:2,' A'):c.t=='h'?num(c.v,1,' %'):num(c.v,1,' °C');
+return '<div class="chc"><div class="chh"><b>'+id+' · journal '+ex(c.src)+'</b><span class="big">'+val2+'</span></div><div>Priority: '+(c.prio?'<b>on</b>':'off · value only')+'</div></div>'}
+function chShow(s){chList=s.channels||[];$('chSrv').textContent='Server: '+(SRV[s.chServer]||s.chServer||'—');$('chRows').innerHTML=chList.map(chRow).join('')||'<p class="hint">No channels found yet.</p>'}
+function renumber(){if(confirm('Renumber the temperature sensors? Names on the server follow the numbers.'))act('rnMsg',async()=>{const t=await post('/api/sensors/renumber');sensors();return t})}
 
 async function logStats(){try{const l=await get('/api/log/stats');$('lGrid').innerHTML=stat('Filled',l.segments+' / '+l.maxSegments+' segments')+stat('Records written',l.nextSeq-1)+stat('Written last 24 h',(l.bytes24h/1024).toFixed(1)+' KB'+(l.fullDay?'':' (since start)'))+
 stat('Unsent to server',l.unsent)+stat('Profile',l.profile)+stat('Daily summaries',l.summaries)+stat('Epoch',l.epoch)+stat('Write errors',l.writeErrors,l.writeErrors?'bad':'');$('lPct').value=l.logPct}catch(e){$('lMsg').textContent=e.message}}
@@ -236,6 +357,7 @@ function clearLog(){act('clrMsg',async()=>{const t=await post('/api/log/clear',{
 const C409='already linked to another account: remove this yacht on the website first';
 const C403='This device or e-mail is not allowed to connect. Contact support.';
 const CERR={conflict:C409,limit:'Limit reached: ask the administrator to raise your limit',blocked:C403,invalid:'The server did not accept this e-mail address.',toomany:'Too many e-mails (at most 3 a day). Try again later.',mailfailed:'Email could not be sent, try again in a minute.'};
+const chServer=c=>c.channels===null||c.channels===undefined?'not asked (server without channels)':c.channelsSent?'stored, rev '+c.channels+(c.channelsV==2?' (v2)':''):'not stored yet';
 let cTimer=0,cLast=null,cBusy=false,cEdited=false,cErr='';
 function cRes(c){if(cBusy&&c.claimResult!='queued'){cBusy=false;if(c.claimResult=='sent'){cEdited=false;cErr=''}else cErr=CERR[c.claimResult]||('Could not reach the server'+(c.lastStatus?' (answer '+c.lastStatus+')':'')+'. Try again later.')}}
 function cState(c){return !c.sync?'Sending off':c.blocked?C403:c.conflict?C409:!c.registered?'Not registered yet':'Registered'}
@@ -248,14 +370,14 @@ $('cState').textContent=linked?'\u2714 Linked to '+c.email:pend?'Link sent to '+
 $('cMsg').textContent=cBusy?'Sending the request to the server…':cErr;cBtn()}
 async function cloud(){clearTimeout(cTimer);try{const c=await get('/api/cloud');cLast=c;
 const state=cState(c);
-$('cGrid').innerHTML=stat('State',state,c.conflict||c.blocked?'bad':c.registered?'ok':'warn')+stat('Server',c.connected?'connected':'not connected',c.connected?'ok':'warn')+stat('Last send',c.lastSendUtc?fmtT(c.lastSendUtc):'never')+stat('Unsent records',c.unsent)+stat('Signal good for sending',c.goodLink?'yes':'no')+(c.retryInS?stat('Next try in',dur(c.retryInS)):'');
+$('cGrid').innerHTML=stat('State',state,c.conflict||c.blocked?'bad':c.registered?'ok':'warn')+stat('Server',c.connected?'connected':'not connected',c.connected?'ok':'warn')+stat('Last send',c.lastSendUtc?fmtT(c.lastSendUtc):'never')+stat('Unsent records',c.unsent)+stat('Signal good for sending',c.goodLink?'yes':'no')+stat('Channels on the server',chServer(c))+(c.retryInS?stat('Next try in',dur(c.retryInS)):'');
 $('cNote').textContent='Device '+c.deviceId+'. The log is sent when Wi-Fi is connected, the signal is -75 dBm or better for a minute and the time is confirmed.';
 cRes(c);cShow()}catch(e){$('cNote').textContent=e.message}
 if(tab=='cloud')cTimer=setTimeout(cloud,cBusy?1000:3000)}
 async function claim(){if(cBusy)return;if(!$('cEmail').value.trim()){cErr='Enter the owner\'s e-mail first.';cShow();return}cBusy=true;cErr='';cShow();
 try{await post('/api/cloud/claim',{email:$('cEmail').value.trim()});setTimeout(cloud,1000)}catch(e){cBusy=false;cErr=e.message;cShow()}}
 function cSync(){if(!cLast)return;const on=cLast.sync?0:1;$('sBtn').disabled=true;act('sMsgC',async()=>{const t=await post('/api/cloud/sync',{on:on});await cloud();$('sBtn').disabled=false;return t})}
-function unlink(){act('uMsg',async()=>{const t=await post('/api/cloud/unlink',{confirm:$('cWord').value.trim()});$('cWord').value='';cErr='';cEdited=true;setTimeout(cloud,1500);return t})}
+function unlink(){act('ulMsg',async()=>{const t=await post('/api/cloud/unlink',{confirm:$('cWord').value.trim()});$('cWord').value='';cErr='';cEdited=true;setTimeout(cloud,1500);return t})}
 function reset(){act('rstMsg',()=>post('/api/reset',{confirm:$('rstWord').value.trim()}))}
 function upload(){const f=$('oFile').files[0];if(!f){$('oMsg').textContent='Choose a file first.';return}const x=new XMLHttpRequest(),fd=new FormData();fd.append('file',f,f.name);
 $('oProg').style.display='block';$('oMsg').textContent='Uploading…';x.upload.onprogress=e=>{if(e.lengthComputable)$('oProg').value=e.loaded*100/e.total};

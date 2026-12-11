@@ -1116,3 +1116,35 @@ TEST(net_report_ack_for_an_older_heartbeat_does_not_close_a_newer_state) {
   CHECK(o.st().reportOpen);
   CHECK_EQ(o.st().reportSent, 0);
 }
+
+TEST(rollback_note_tells_power_loss_from_crash_and_self_test_d110) {
+  using yota::RunEnd;
+  auto note = [](int32_t r, RunEnd e, bool checked, uint32_t m, const char* why) {
+    return yota::rollbackNote(r, e, checked, m, why);
+  };
+  // The bootloader went back (code 3 for the server): the reset reason tells why the run ended.
+  CHECK(note(yota::RB_DID_NOT_START, RunEnd::PowerLost, true, 0, "") == "power was lost before confirmation");
+  CHECK(note(yota::RB_DID_NOT_START, RunEnd::PowerLost, true, yota::PB_HEARTBEAT, "") ==
+        "power was lost before confirmation; still waiting for: first heartbeat accepted by the server");
+  CHECK(note(yota::RB_DID_NOT_START, RunEnd::Crash, false, 0, "") ==
+        "new firmware crashed before confirmation; stopped before its first self-test (10 s)");
+  CHECK(note(yota::RB_DID_NOT_START, RunEnd::Watchdog, true, 0, "") == "watchdog restart before confirmation");
+  CHECK(note(yota::RB_DID_NOT_START, RunEnd::Brownout, true, 0, "") ==
+        "supply voltage dropped (brownout) before confirmation");
+  CHECK(note(yota::RB_DID_NOT_START, RunEnd::Restart, true, 0, "factory reset") ==
+        "restarted before confirmation (factory reset)");
+  CHECK(note(yota::RB_DID_NOT_START, RunEnd::Restart, true, 0, "") == "restarted before confirmation");
+  CHECK(note(yota::RB_DID_NOT_START, RunEnd::Unknown, true, 0, "") == "new firmware did not start");
+  // The firmware decided itself (codes 1 and 2): the condition that was missing.
+  CHECK(note(yota::RB_SELF_TEST, RunEnd::Unknown, true, yota::PB_NETWORK | yota::PB_HEARTBEAT, "") ==
+        "self-test failed: Wi-Fi (station or access point)");
+  CHECK(note(yota::RB_SELF_TEST, RunEnd::Unknown, true, yota::PB_LOG | yota::PB_TASKS, "") ==
+        "self-test failed: log writes, all tasks running");
+  CHECK(note(yota::RB_SELF_TEST, RunEnd::Unknown, true, 0, "") == "self-test failed: not passed within 120 s");
+  CHECK(note(yota::RB_NO_HEARTBEAT, RunEnd::Unknown, true, yota::PB_HEARTBEAT, "") ==
+        "no heartbeat accepted by the server within 10 min");
+  CHECK(note(0, RunEnd::PowerLost, true, 0, "") == "");
+  CHECK(yota::pendingText(0) == "");
+  CHECK(yota::pendingText(yota::PB_NVS | yota::PB_FORCED | (1u << 12)) ==
+        "settings storage (NVS), forced failure (test build), other (0x1000)");
+}

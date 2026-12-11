@@ -1,5 +1,7 @@
 #include "sync_client.h"
 
+#include <memory>
+
 #include <stdio.h>
 #include <string.h>
 
@@ -491,6 +493,13 @@ std::string sensorsJson(const SensorSnapshot& s) {
          "}";
 }
 
+void pickTemp(uint8_t ds18b20Found, bool t1Valid, int32_t t1Mc, bool shtValid, int32_t shtMc, SensorSnapshot& o) {
+  bool sht = !ds18b20Found && shtValid;
+  o.hasTemp = ds18b20Found ? t1Valid : sht;
+  o.tempMc = ds18b20Found ? t1Mc : shtMc;
+  if (!o.hasTemp) o.tempMc = 0;
+}
+
 std::string limitsJson(const LimitsSnapshot& l) {
   std::string out = "{";
   if (l.hasVolt) out += "\"v_low\":" + milliText(l.vLowMv, 2) + ",\"v_high\":" + milliText(l.vHighMv, 2);
@@ -508,8 +517,130 @@ std::string limitsJson(const LimitsSnapshot& l) {
   return out + "}";
 }
 
+namespace {
+// Number with trailing zeros of the fraction removed: 10.80 -> 10.8, 15.00 -> 15.
+std::string trimmed(int32_t milli, int decimals) {
+  std::string t = milliText(milli, decimals);
+  if (t.find('.') == std::string::npos) return t;
+  while (t.back() == '0') t.pop_back();
+  if (t.back() == '.') t.pop_back();
+  return t;
+}
+}  // namespace
+
+std::string jsonUtf8(const char* s) {
+  std::string o = "\"";
+  const unsigned char* p = (const unsigned char*)s;
+  while (*p) {
+    unsigned char c = *p;
+    if (c < 0x80) {
+      if (c == '"' || c == '\\') {
+        o += '\\';
+        o += (char)c;
+      } else if (c >= 0x20 && c < 0x7F) {
+        o += (char)c;
+      }
+      ++p;
+      continue;
+    }
+    int len = c >= 0xF0 && c <= 0xF4 ? 4 : c >= 0xE0 ? 3 : c >= 0xC2 && c <= 0xDF ? 2 : 0;
+    if (c >= 0xF5) len = 0;
+    int k = 1;
+    while (len && k < len && (p[k] & 0xC0) == 0x80) ++k;
+    if (!len || k < len) {  // broken sequence: skip one byte
+      ++p;
+      continue;
+    }
+    o.append((const char*)p, (size_t)len);
+    p += len;
+  }
+  return o + "\"";
+}
+
+// v2 (D111 section 4): id, t, src, sh, p, lo, hi, on, off, n, d, x, always in this order (the revision depends on
+// it). v1 for a D108 server (D111 section 9.2): the D108 order; "pump" = Priority of a current channel; lo / hi only
+// with Priority and never for current channels; the name cut to 20 bytes; no p, d, x.
+std::string chdArray(const ChannelsSnapshot& s, int version) {
+  std::string o = "[";
+  for (uint8_t i = 0; i < s.n && i < kChannelsMax; ++i) {
+    const ChannelEntry& e = s.e[i];
+    int dec = e.type == 'v' ? 2 : e.type == 'i' ? 3 : 1;
+    bool cur = e.type == 'i', norm = e.prio && e.type != 'w';
+    if (i) o += ",";
+    o += "{\"id\":" + jsonUtf8(e.id) + ",\"t\":\"" + std::string(1, e.type) + "\",\"src\":" + num(e.src);
+    std::string sh = e.shuntUohm ? ",\"sh\":" + trimmed((int32_t)e.shuntUohm, 3) : std::string();
+    std::string pumpOn = ",\"on\":" + trimmed(e.onMa, 3) + ",\"off\":" + trimmed(e.offMa, 3);
+    if (version >= 2) {
+      o += sh;
+      if (e.prio) o += ",\"p\":1";
+      if (norm && e.hasLo) o += ",\"lo\":" + trimmed(e.lo, dec);
+      if (norm && e.hasHi) o += ",\"hi\":" + trimmed(e.hi, dec);
+      if (cur && e.prio) o += pumpOn;
+      if (e.name[0]) o += ",\"n\":" + jsonUtf8(e.name);
+      if (!e.show) o += ",\"d\":0";
+      const ysens::ChannelWords& w = e.words;
+      if (w.n >= 2 && w.n <= ysens::kWordsMax) {
+        o += ",\"x\":[";
+        for (uint8_t k = 0; k < w.n; ++k) {
+          if (k) o += ",";
+          if (k && e.type != 'w') o += trimmed(w.b[k - 1], dec) + ",";
+          o += jsonUtf8(w.t[k]);
+        }
+        o += "]";
+      }
+    } else {
+      if (norm && !cur && e.hasLo) o += ",\"lo\":" + trimmed(e.lo, dec);
+      if (norm && !cur && e.hasHi) o += ",\"hi\":" + trimmed(e.hi, dec);
+      o += sh;
+      if (cur && e.prio) o += ",\"pump\":1" + pumpOn;
+      if (e.name[0]) {
+        char n[kChanNameLenV1 + 1];
+        ysens::utf8Cut(n, e.name, kChanNameLenV1);
+        o += ",\"n\":" + jsonUtf8(n);
+      }
+    }
+    o += "}";
+  }
+  return o + "]";
+}
+
+std::string chanRev(const std::string& t) {
+  uint16_t crc = 0xFFFF;
+  for (unsigned char c : t) {
+    crc ^= (uint16_t)(c << 8);
+    for (int b = 0; b < 8; ++b) crc = (uint16_t)(crc & 0x8000 ? (crc << 1) ^ 0x1021 : crc << 1);
+  }
+  char h[5];
+  snprintf(h, sizeof(h), "%04x", (unsigned)crc);
+  return h;
+}
+
+std::string chvJson(const ChannelsSnapshot& s, const std::string& rev, int version) {
+  std::string o = "{\"r\":\"" + rev + "\",\"v\":[";
+  uint32_t mask = 0;
+  for (uint8_t i = 0; i < s.n && i < kChannelsMax; ++i) {
+    const ChannelEntry& e = s.e[i];
+    if (i) o += ",";
+    if (!e.valid) o += "null";
+    else if (e.type == 'w') o += e.value ? "\"wet\"" : "\"dry\"";
+    else o += milliText(e.value, e.decimals);
+    if (e.out && e.prio) mask |= 1UL << i;  // channels without Priority: always 0 (D111 section 6.1)
+  }
+  o += "]";
+  if (version >= 2) o += ",\"o\":" + num(mask);
+  return o + "}";
+}
+
+std::string SyncClient::channelsArray() {
+  if (!d_.channels) return "";
+  std::unique_ptr<ChannelsSnapshot> cs(new ChannelsSnapshot());  // ~6 KB: off the task stack
+  d_.channels(*cs);
+  return chdArray(*cs, channelsVersion() == 2 ? 2 : 1);
+}
+
 void SyncClient::limitsChanged() {
-  if (!d_.limits) return;
+  if (chServer_ && d_.channels && (!chdSent_ || channelsArray() != chdLast_)) hbNow_ = true;
+  if (!d_.limits || channelsVersion() == 2) return;  // no "limits" for a v2 server (D111)
   LimitsSnapshot l;
   d_.limits(l);
   if (!limitsSent_ || limitsJson(l) != limitsLast_) hbNow_ = true;
@@ -520,17 +651,35 @@ Op SyncClient::doHeartbeat(uint64_t nowMs, const LinkInput& in) {
                      std::to_string((int)in.rssi) + ",\"log_used_pct\":" + num(d_.log->usedPct()) +
                      ",\"time_trust\":" + num(in.timeTrust) + ",\"device_utc\":" + num(in.utc) +
                      ",\"time_source\":" + num(in.utc ? in.timeTrust : 0);
-  SensorSnapshot snap;
-  if (d_.sensors) d_.sensors(snap);
-  body += ",\"sensors\":" + sensorsJson(snap);
+  bool v2 = channelsVersion() == 2;
+  if (!v2) {  // a v2 server takes the simple summary from chd / chv (D111 section 6.3)
+    SensorSnapshot snap;
+    if (d_.sensors) d_.sensors(snap);
+    body += ",\"sensors\":" + sensorsJson(snap);
+  }
   std::string limits;  // "" = not in this heartbeat
-  if (d_.limits) {
+  if (d_.limits && !v2) {
     LimitsSnapshot l;
     d_.limits(l);
     std::string j = limitsJson(l);
     if (!limitsSent_ || j != limitsLast_ || nowMs - limitsAtMs_ >= kLimitsRefreshMs) limits = j;
   }
   if (!limits.empty()) body += ",\"limits\":" + limits;
+  // Channels (D108): only for a server that answered "ch_rev". The description goes with the first accepted
+  // heartbeat of the run, when it differs from what the server stored, and every 6 hours; values always.
+  std::string chArr, chRev;
+  bool withChd = false;
+  if (chServer_ && d_.channels) {
+    std::unique_ptr<ChannelsSnapshot> cs(new ChannelsSnapshot());
+    d_.channels(*cs);
+    int v = v2 ? 2 : 1;
+    chArr = chdArray(*cs, v);
+    chRev = chanRev(chArr);
+    withChd = !chdSent_ || chRev != chRev_ || chArr != chdLast_ || nowMs - chdAtMs_ >= kLimitsRefreshMs;
+    if (v2) body += ",\"lh\":" + num(cs->lh);
+    if (withChd) body += ",\"chd\":{\"v\":" + num((uint32_t)v) + ",\"r\":\"" + chRev + "\",\"c\":" + chArr + "}";
+    body += ",\"chv\":" + chvJson(*cs, chRev, v);
+  }
   if (d_.otaJson) {
     std::string o = d_.otaJson();
     if (!o.empty()) body += ",\"ota\":" + o;
@@ -552,6 +701,28 @@ Op SyncClient::doHeartbeat(uint64_t nowMs, const LinkInput& in) {
       limitsSent_ = true;
       limitsLast_ = limits;
       limitsAtMs_ = nowMs;
+    }
+    std::string sr;
+    chServer_ = jsonString(r.body, "ch_rev", sr);
+    uint32_t cv = 1;
+    chV_ = chServer_ && jsonU32(r.body, "ch_v", cv) ? cv : 1;
+    bool nowV2 = channelsVersion() == 2;
+    if (v2 && !nowV2) limitsSent_ = false;     // back from v2: "limits" as the first after start (D111 section 3)
+    if (chServer_ && nowV2 != v2) hbNow_ = true;  // another "chd" version: the description at once
+    if (!chServer_) {
+      chdSent_ = false;  // an older server: nothing is sent; a newer one later gets the description again
+    } else {
+      chRev_ = sr;
+      if (withChd) {
+        chdSent_ = true;
+        chdLast_ = chArr;
+        chdAtMs_ = nowMs;
+      } else if (d_.channels) {
+        // The server knows channels but lacks this run's description (or a different one): the next heartbeat at
+        // once. Not after a heartbeat that carried it: a server that does not store it gets it at the normal pace.
+        if (chArr.empty()) chArr = channelsArray();
+        if (!chdSent_ || chanRev(chArr) != sr) hbNow_ = true;
+      }
     }
     ok(nowMs, r.status);
     if (d_.onHeartbeat) d_.onHeartbeat(r.body);
@@ -597,6 +768,10 @@ Status SyncClient::status(uint64_t nowMs) const {
   copy(s.email, sizeof(s.email), email_);
   if (claim_ == Claim::Pending) copy(s.sentTo, sizeof(s.sentTo), lastEmail_);
   s.heartbeatEveryS = heartbeatEveryMs_ / 1000;
+  s.channels = chServer_;
+  s.channelsV = (uint8_t)channelsVersion();
+  copy(s.channelsRev, sizeof(s.channelsRev), chRev_.c_str());
+  s.channelsSent = chdSent_;
   copy(s.deviceId, sizeof(s.deviceId), id_);
   s.serverTimeUtc = serverTime_;
   s.claimSentAt = claimSentAt_;

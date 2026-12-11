@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 #ifndef YM_FW_VERSION  // test builds override it (build.sh YM_VERSION=...)
-#define YM_FW_VERSION "3.5.10"
+#define YM_FW_VERSION "3.6.0"
 #endif
 
 // Prototype builds (-DYM_PROTOTYPE=1) add debug serial commands and the simulation (page tab,
@@ -49,6 +49,7 @@ constexpr uint32_t kVoltageEveryMs = 1000;
 constexpr uint32_t kTempEveryMs = 5000;
 constexpr uint32_t kHumidityEveryMs = 10000;
 constexpr uint32_t kRestoreChunk = 256;  // log records read per lock when restoring last recorded values (D100)
+constexpr uint32_t kRestoreMaxMs = 15000;  // at most this long at start (D111 section 12.1: edges within 60 s)
 constexpr uint32_t kReprobeEveryMs = 60000;    // look for missing sensors again
 constexpr uint32_t kDaySaveEveryMs = 3600000;  // current day summary to NVS
 constexpr uint8_t kVoltageAverage = 4;         // conversions averaged per voltage reading

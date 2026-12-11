@@ -21,6 +21,10 @@ void netTick();
 bool handleCommand(const String& line, Print& out);
 // Supervisor, every second after 10 s: self-test result (required checks and network) for a new image waiting
 // for confirmation; images from the server also wait for the first heartbeat (D92).
-void onSelfTest(bool passed, uint32_t uptimeMs);
+// fail: failed required checks (self-test mask); network: station or AP up; optionalMissing: for the USB log.
+// Until confirmed it keeps the missing conditions for the page and prints them every 30 s (D110).
+void onSelfTest(uint32_t fail, bool network, uint32_t uptimeMs, const char* optionalMissing);
+// Supervisor, just before a restart it was asked for: kept as the reason if the new firmware is not confirmed yet.
+void noteRestart(const char* why);
 
 }  // namespace ota

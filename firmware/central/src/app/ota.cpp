@@ -4,6 +4,7 @@
 #include <WebServer.h>
 #include <esp_app_desc.h>
 #include <esp_ota_ops.h>
+#include <esp_system.h>
 #include <esp_timer.h>
 #include <freertos/semphr.h>
 #include <mbedtls/sha256.h>
@@ -158,6 +159,76 @@ OtaStream page;
 WebServer* srv = nullptr;
 bool pendingVerify = false;  // this image waits for its self-test
 bool resolved = false;
+
+// Why a new firmware was not confirmed, for the page (D110); not sent to the server. While waiting, the firmware
+// keeps in ym-ota its version (pend_ver), the conditions still missing (pend_mask) and the reason of a restart it
+// asked for itself (pend_why). The firmware that starts next and finds pend_ver of another version knows that the
+// new one ended its run without a decision and adds the reset reason (power, crash, watchdog...).
+const char* kOtaNs = "ym-ota";
+const char* kPendVer = "pend_ver";
+const char* kPendMask = "pend_mask";
+const char* kPendWhy = "pend_why";
+const char* kNoteKey = "rb_note";
+const char* kNoteVer = "rb_note_v";
+String rbNote, rbNoteVer;  // the last note and the version it is about
+uint32_t pendMask = 0;
+bool pendStored = false;
+bool pendFromServer = false;  // this unconfirmed image came from the server: it also waits for a heartbeat
+bool noteFresh = false;       // the note was made at this start
+uint32_t lastPendPrintMs = 0;
+
+yota::RunEnd runEndOf(esp_reset_reason_t r) {
+  switch (r) {
+    case ESP_RST_POWERON: return yota::RunEnd::PowerLost;
+    case ESP_RST_BROWNOUT: return yota::RunEnd::Brownout;
+    case ESP_RST_PANIC: return yota::RunEnd::Crash;
+    case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: return yota::RunEnd::Watchdog;
+    case ESP_RST_SW: return yota::RunEnd::Restart;
+    case ESP_RST_EXT: return yota::RunEnd::ResetButton;
+    case ESP_RST_USB: return yota::RunEnd::Usb;
+    default: return yota::RunEnd::Unknown;
+  }
+}
+
+void saveNote(const char* ver, const std::string& note) {
+  ykv::KvStore& kv = storage::mainKv();
+  kv.setStr(kOtaNs, kNoteKey, note.c_str());
+  kv.setStr(kOtaNs, kNoteVer, ver);
+  rbNote = note.c_str();
+  rbNoteVer = ver;
+  noteFresh = true;
+  Serial.printf("[ota] %s: %s\n", ver, note.c_str());
+}
+
+void clearPending() {
+  ykv::KvStore& kv = storage::mainKv();
+  kv.erase(kOtaNs, kPendVer);
+  kv.erase(kOtaNs, kPendMask);
+  kv.erase(kOtaNs, kPendWhy);
+}
+
+// At start: the note kept from before, and a note for a new firmware that ended its run without a decision.
+// selfPending: this image waits for its own confirmation, so a pend_ver of another version is stale (left by a
+// rollback to firmware before 3.5.16, which does not read it) and the reset reason is not about it: dropped.
+void loadNotes(bool selfPending) {
+  ykv::KvStore& kv = storage::mainKv();
+  char b[384] = "";  // the longest note is about 280 characters
+  if (kv.getStr(kOtaNs, kNoteKey, b, sizeof(b))) rbNote = b;
+  b[0] = 0;
+  if (kv.getStr(kOtaNs, kNoteVer, b, sizeof(b))) rbNoteVer = b;
+  char ver[24] = "";
+  if (!kv.getStr(kOtaNs, kPendVer, ver, sizeof(ver)) || !ver[0] || strcmp(ver, YM_FW_VERSION) == 0) return;
+  if (selfPending) {
+    clearPending();
+    return;
+  }
+  uint32_t mask = 0;
+  bool checked = kv.getU32(kOtaNs, kPendMask, mask);
+  char why[64] = "";
+  kv.getStr(kOtaNs, kPendWhy, why, sizeof(why));
+  saveNote(ver, yota::rollbackNote(yota::RB_DID_NOT_START, runEndOf(esp_reset_reason()), checked, mask, why));
+  clearPending();
+}
 
 void reportReject(int32_t code) {
   up.reject = code;
@@ -384,8 +455,9 @@ void netEvent(uint8_t type, int32_t value) {
   else log_task::post(LogEventInput::make(type));
 }
 
-String reasonText(State st, int32_t r) {
+String reasonText(State st, int32_t r, const char* ver = "") {
   if (st == State::Rejected) return rejectText(r);
+  if (st == State::RolledBack && rbNote.length() && rbNoteVer == ver) return rbNote;
   if (st == State::RolledBack)
     return r == RB_SELF_TEST ? "self-test did not pass" : r == RB_NO_HEARTBEAT ? "no heartbeat within 10 min"
                                                                               : "new firmware did not start";
@@ -399,7 +471,7 @@ String reasonText(State st, int32_t r) {
 String resultText(const NetStatus& s) {
   if (s.state == State::Idle) return "";
   String t = String(s.stateVersion) + ": " + stateName(s.state);
-  String r = reasonText(s.state, s.reason);
+  String r = reasonText(s.state, s.reason, s.stateVersion);
   if (r.length()) t += " (" + r + ")";
   return t;
 }
@@ -437,18 +509,24 @@ void begin() {
   d.conditions = conditions;
   d.clockMs = nowMs;
   d.event = netEvent;
+  loadNotes(pendingVerify);
   netReady = net.begin(d);
   confirmer = Confirmer(net.pendingFromServer());
+  pendFromServer = net.pendingFromServer();
 
   if (pendingVerify) {
     Serial.printf("[ota] new firmware on %s waits for its self-test%s (previous %s)\n", run->label,
                   net.pendingFromServer() ? " and the first heartbeat" : "", prev);
     lastResult = "new firmware, self-test pending";
+    clearPending();
+    storage::mainKv().setStr(kOtaNs, kPendVer, YM_FW_VERSION);
   } else if (pendingFlag) {
     // An update was installed but this is not it: the bootloader rolled back to us.
     if (esp_ota_get_last_invalid_partition()) {
       log_task::post(LogEventInput::make(EV_OTA_ROLLED_BACK, SEV_WARN));
-      lastResult = "last update was rolled back";
+      bool noted = noteFresh || (rbNote.length() && rbNoteVer != YM_FW_VERSION);
+      lastResult = noted ? "last update " + rbNoteVer + " was rolled back: " + rbNote
+                         : String("last update was rolled back");
       Serial.println("[ota] the last update failed its self-test and was rolled back");
     }
     storage::settings().setNum(Key::OtaPending, 0);
@@ -598,8 +676,28 @@ String statusJson() {
          "],\"server\":" + server + "}";
 }
 
-void onSelfTest(bool passed, uint32_t uptimeMs) {
+void noteRestart(const char* why) {
+  if (pendingVerify && !resolved && why) storage::mainKv().setStr(kOtaNs, kPendWhy, why);
+}
+
+void onSelfTest(uint32_t fail, bool network, uint32_t uptimeMs, const char* optionalMissing) {
   if (!pendingVerify || resolved) return;
+  uint32_t mask = fail;
+  if (!network) mask |= yota::PB_NETWORK;
+  if (pendFromServer && !cloud::heartbeatsOk()) mask |= yota::PB_HEARTBEAT;
+  if (!pendStored || mask != pendMask) {  // kept for the firmware that starts next, if this run ends now
+    storage::mainKv().setU32(kOtaNs, kPendMask, mask);
+    pendStored = true;
+    pendMask = mask;
+  }
+  if (!lastPendPrintMs || uptimeMs - lastPendPrintMs >= 30000) {  // USB log, every 30 s until confirmed
+    lastPendPrintMs = uptimeMs;
+    std::string w = yota::pendingText(mask);
+    Serial.printf("[ota] not confirmed yet, uptime %lu s; waiting for: %s; optional devices missing: %s\n",
+                  (unsigned long)(uptimeMs / 1000), w.empty() ? "nothing (confirming)" : w.c_str(),
+                  optionalMissing && optionalMissing[0] ? optionalMissing : "none");
+  }
+  bool passed = (fail == 0) && network;
   ConfirmInput in;
   in.selfTestOk = passed;
   in.uptimeMs = uptimeMs;
@@ -615,6 +713,7 @@ void onSelfTest(bool passed, uint32_t uptimeMs) {
   if (v == Verdict::Confirm) {
     esp_ota_mark_app_valid_cancel_rollback();
     storage::settings().setNum(Key::OtaPending, 0);
+    clearPending();
     if (fromServer) net.confirmed();
     log_task::post(LogEventInput::make(EV_OTA_CONFIRMED));
     setResult(fromServer ? "new firmware from the server confirmed" : "new firmware confirmed");
@@ -627,6 +726,8 @@ void onSelfTest(bool passed, uint32_t uptimeMs) {
   Serial.printf("[ota] %s: rolling back to the previous firmware\n",
                 why == RB_NO_HEARTBEAT ? "no heartbeat within 10 min" : "self-test did not pass in time");
   if (fromServer) net.rollingBack(why);
+  saveNote(YM_FW_VERSION, yota::rollbackNote(why, yota::RunEnd::Unknown, true, pendMask, ""));
+  clearPending();  // the decision is ours: the firmware that starts next must not replace the note
   log_task::flushNow(2000);
   Serial.flush();
   esp_ota_mark_app_invalid_rollback_and_reboot();

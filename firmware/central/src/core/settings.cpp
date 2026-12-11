@@ -28,6 +28,13 @@ const KeyDef kDefs[(size_t)Key::Count_] = {
     {"ym-log", "profile", Type::U8, 0, nullptr, false},  // 0 work (default), 1 debug
     {"ym-sens", "cfg", Type::Blob, 0, nullptr, false},
     {"ym-sum", "today", Type::Blob, 0, nullptr, false},
+    {"ym-sens", "roms", Type::Blob, 0, nullptr, false},
+    {"ym-sens", "ch", Type::Blob, 0, nullptr, false},
+    {"ym-sens", "names", Type::Blob, 0, nullptr, false},
+    {"ym-sens", "ch2", Type::Blob, 0, nullptr, false},
+    {"ym-sens", "ch3", Type::Blob, 0, nullptr, false},
+    {"ym-sens", "nm2", Type::Blob, 0, nullptr, false},
+    {"ym-sens", "words", Type::Blob, 0, nullptr, false},
 };
 
 void slotKey(uint8_t i, char out[4]) { snprintf(out, 4, "w%02u", (unsigned)i); }

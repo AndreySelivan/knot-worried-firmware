@@ -7,6 +7,7 @@
 
 #include <string>
 
+#include "channels.h"
 #include "cred_store.h"
 #include "kv_store.h"
 
@@ -103,6 +104,10 @@ struct Status {
   int lastStatus = 0;         // HTTP status or negative transport error of the last request
   ClaimResult claimResult = ClaimResult::Idle;
   uint32_t heartbeatEveryS = kHeartbeatMs / 1000;  // period chosen at the last heartbeat
+  bool channels = false;      // the server answers "ch_rev" (D108)
+  uint8_t channelsV = 0;      // version of "chd" sent now: 2 (the server answers "ch_v":2, D111), 1 (D108), 0 none
+  char channelsRev[5] = {};   // the description it stored ("" = none yet)
+  bool channelsSent = false;  // it accepted this run's description
 };
 
 // Current readings for the heartbeat "sensors" object (D80): the same smoothed values the log uses. has* false
@@ -122,6 +127,9 @@ struct SensorSnapshot {
 // {"water":"dry"|"water"|null,"pump":"off"|"on"|null,"current_a":n|null,"voltage_v":n|null,"temp_c":n|null,
 //  "humidity_pct":n|null}; current and voltage with 2 decimals, temperature and humidity with 1.
 std::string sensorsJson(const SensorSnapshot& s);
+// "temp_c" (D107): T1 (DS18B20); when no DS18B20 is connected at all, the SHT31/SHT4x enclosure temperature.
+// A DS18B20 that is connected but has no reading right now gives null, not the enclosure value.
+void pickTemp(uint8_t ds18b20Found, bool t1Valid, int32_t t1Mc, bool shtValid, int32_t shtMc, SensorSnapshot& o);
 std::string milliText(int32_t milli, int decimals);  // 12345, 2 -> "12.35"
 
 // Heartbeat "limits" object (D105): alarm thresholds and channel names from the current settings. Sent in the first
@@ -140,6 +148,42 @@ struct LimitsSnapshot {
 // with 1; v_low / v_high without V1, "temps" without temperature sensors ({} when nothing is connected).
 std::string limitsJson(const LimitsSnapshot& l);
 
+// Sensor channels (D108 docs/SERVER_API_CHANNELS.md; D111 docs/SERVER_API_CHANNELS_V2_DRAFT.md): "chd" description
+// and "chv" values. Sent only while the server's heartbeat answers carry "ch_rev" (a server that knows channels);
+// otherwise the heartbeat is as in 3.5.11. While the last accepted answer also carries "ch_v" >= 2: "chd" v2, "chv"
+// with "o", "lh", and no "sensors" / "limits"; otherwise "chd" v1 for the D108 server, built from the same channels.
+constexpr uint8_t kChannelsMax = 32;
+constexpr size_t kChanNameLen = ysens::kChanNameMax;  // bytes of UTF-8 (v1: cut to kChanNameLenV1)
+constexpr size_t kChanNameLenV1 = 20;
+struct ChannelEntry {
+  const char* id = "";      // permanent id: "ina1.v", "clamp1.i", "t3", "w1", ...
+  char type = 'v';          // v voltage (V), i current (A), t temperature (C), h humidity (%RH), w water
+  uint32_t src = 0;         // journal source code of this channel now
+  uint8_t decimals = 2;     // of the value: V 2, A 3 (INA226) or 2 (clamp), C and %RH 1
+  bool prio = false;        // Priority ("p"): the norm applies, edges are written; current: pump runs
+  bool hasLo = false, hasHi = false;  // normal range (sent with Priority only)
+  int32_t lo = 0, hi = 0;   // milli-units
+  uint32_t shuntUohm = 0;   // INA226 current channels: shunt in micro-ohm ("sh" in milli-ohm); 0 = none
+  int32_t onMa = 0, offMa = 0;  // pump thresholds (current channels with Priority)
+  bool show = true;         // on the dashboard ("d":0 when false)
+  char name[kChanNameLen + 1] = {};  // name from the board's page, "" = default name (table 4.1)
+  ysens::ChannelWords words;  // words instead of numbers ("x"), n = 0: none
+  bool valid = false;       // value now (false: null)
+  int32_t value = 0;        // milli-units; water: 1000 wet, 0 dry
+  bool out = false;         // out of norm by the log edges with seq <= lh ("chv.o")
+};
+struct ChannelsSnapshot {
+  uint8_t n = 0;
+  uint32_t lh = 0;          // seq of the newest log record when the snapshot was taken ("lh"), 0 = log empty
+  ChannelEntry e[kChannelsMax];
+};
+// The "c" array of "chd" v1 or v2 and its revision (CRC-16/CCITT-FALSE of that text, 4 lower-case hex).
+std::string chdArray(const ChannelsSnapshot& s, int version = 2);
+std::string chanRev(const std::string& chdArrayText);
+// {"r":"<rev>","v":[...]} (+ ,"o":mask with v2): the values in the order of the description.
+std::string chvJson(const ChannelsSnapshot& s, const std::string& rev, int version = 2);
+std::string jsonUtf8(const char* s);  // JSON string keeping valid UTF-8, broken sequences and controls dropped
+
 struct Deps {
   ykv::KvStore* kv = nullptr;          // main NVS: ym-cloud/*
   ycred::CredStore* creds = nullptr;   // CRED_SERVER_TOKEN = the device key
@@ -151,6 +195,7 @@ struct Deps {
   const char* fw = "";
   void (*sensors)(SensorSnapshot& out) = nullptr;  // heartbeat snapshot; nullptr = all null
   void (*limits)(LimitsSnapshot& out) = nullptr;   // heartbeat "limits"; nullptr = never sent
+  void (*channels)(ChannelsSnapshot& out) = nullptr;  // heartbeat "chd" / "chv" (D108); nullptr = never sent
   // Update contract v1: heartbeat "ota" object (JSON text, "" = leave it out) and the answer of each accepted
   // heartbeat (its "update" object is read by core/net_update).
   std::string (*otaJson)() = nullptr;
@@ -181,8 +226,12 @@ class SyncClient {
   bool goodLink(uint64_t nowMs, const LinkInput& in);  // updates the signal timer
   // "Check now" on the Update screen: a heartbeat on the next tick (registered, station, internet, time).
   void requestHeartbeat() { hbNow_ = true; }
-  // Sensors page saved: if the limits differ from the last ones the server accepted, a heartbeat at once.
+  // Sensors page saved: if the limits (or the channel description, D108) differ from the last ones the server
+  // accepted, a heartbeat at once.
   void limitsChanged();
+  bool serverKnowsChannels() const { return chServer_; }
+  int channelsVersion() const { return !chServer_ ? 0 : chV_ >= 2 ? 2 : 1; }
+  const std::string& serverChannelsRev() const { return chRev_; }
   uint32_t heartbeatsOk() const { return heartbeatsOk_; }  // accepted heartbeats in this run
   const std::string& lastHeartbeatBody() const { return lastHbBody_; }  // no key: it travels in a header
   // Firmware download with this device's headers (the key never leaves the client).
@@ -243,6 +292,14 @@ class SyncClient {
   bool limitsSent_ = false;      // the server accepted a heartbeat with "limits" in this run
   std::string limitsLast_;       // its text
   uint64_t limitsAtMs_ = 0;      // and when
+  // Channels (D108).
+  bool chServer_ = false;        // the last accepted heartbeat answer had "ch_rev"
+  uint32_t chV_ = 1;             // and its "ch_v" (1 without the field), D111
+  std::string chRev_;            // its value: the description the server stored
+  bool chdSent_ = false;         // the server accepted a heartbeat with "chd" in this run
+  std::string chdLast_;          // its "c" text
+  uint64_t chdAtMs_ = 0;         // and when
+  std::string channelsArray();   // current "c" text in the version sent now ("" without a source)
 };
 
 }  // namespace ysync

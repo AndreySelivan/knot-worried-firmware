@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "core/ads1115.h"
+#include "core/channels.h"
 #include "core/daily_summary.h"
 #include "core/ina226.h"
 #include "core/onewire.h"
@@ -17,6 +18,7 @@
 #include "core/sensor_engine.h"
 #include "core/sht.h"
 #include "core/sim_source.h"
+#include "core/temp_slots.h"
 #include "core/water.h"
 #include "mem_kv_store.h"
 #include "core/log_format.h"
@@ -324,6 +326,228 @@ TEST(ds18b20_convert_and_read) {
   OneWire ow2(empty);
   Ds18b20Bus t2(ow2);
   CHECK(!t2.startConversion());
+}
+
+static void romOf(uint8_t (&r)[8], uint8_t id) {
+  for (uint8_t i = 0; i < 8; ++i) r[i] = 0;
+  r[0] = kDs18b20Family;
+  r[1] = id;
+}
+
+TEST(temp_slots_pinned_to_rom_d108) {
+  RomSlots t;
+  uint8_t f[8][8], slot[8];
+  // No stored table: search order, as up to 3.5.11.
+  romOf(f[0], 0x20); romOf(f[1], 0x50);
+  CHECK(t.assign(f, 2, slot));
+  CHECK_EQ(slot[0], 0); CHECK_EQ(slot[1], 1);
+  CHECK(!t.assign(f, 2, slot));  // same sensors again: nothing to save
+  // A new sensor with a lower ROM sorts first but takes a free number; the others keep theirs.
+  romOf(f[0], 0x10); romOf(f[1], 0x20); romOf(f[2], 0x50);
+  CHECK(t.assign(f, 3, slot));
+  CHECK_EQ(slot[0], 2); CHECK_EQ(slot[1], 0); CHECK_EQ(slot[2], 1);
+  // T1 removed: T2 and T3 stay T2 and T3 (a gap), T1 is not reused while free numbers exist.
+  romOf(f[0], 0x10); romOf(f[1], 0x50);
+  CHECK(!t.assign(f, 2, slot));
+  CHECK_EQ(slot[0], 2); CHECK_EQ(slot[1], 1);
+  // Survives a restart (pack / unpack).
+  uint8_t b[RomSlots::kPackedSize];
+  t.pack(b);
+  RomSlots u;
+  CHECK(u.unpack(b, sizeof(b)));
+  CHECK(!u.assign(f, 2, slot));
+  CHECK_EQ(slot[0], 2); CHECK_EQ(slot[1], 1);
+  CHECK(!u.unpack(b, sizeof(b) - 1));
+  b[0] = 9;
+  CHECK(!u.unpack(b, sizeof(b)));
+  // All 8 numbers used: a new sensor takes the number of one that is not connected now.
+  RomSlots full;
+  for (uint8_t i = 0; i < 8; ++i) romOf(f[i], (uint8_t)(0x30 + i));
+  CHECK(full.assign(f, 8, slot));
+  for (uint8_t i = 0; i < 7; ++i) romOf(f[i], (uint8_t)(0x30 + i));
+  romOf(f[7], 0x99);  // 0x37 gone, 0x99 new
+  CHECK(full.assign(f, 8, slot));
+  CHECK_EQ(slot[7], 7);
+  // All 8 numbers held by sensors absent now: a new one takes T1 (the first number not connected now).
+  for (uint8_t i = 0; i < 8; ++i) romOf(f[i], (uint8_t)(0x40 + i));
+  RomSlots busy;
+  CHECK(busy.assign(f, 8, slot));
+  uint8_t g[1][8];
+  romOf(g[0], 0x77);
+  uint8_t one[1];
+  CHECK(busy.assign(g, 1, one));
+  CHECK_EQ(one[0], 0);
+  // Renumber: cleared table follows the search order again.
+  busy.clear();
+  CHECK(busy.assign(f, 2, slot));
+  CHECK_EQ(slot[0], 0); CHECK_EQ(slot[1], 1);
+}
+
+// ---------- channels (D108) ----------
+
+TEST(channel_config_from_v5_and_roundtrip_d108) {
+  SensorConfig v5;
+  v5.pumpOnMa = 1500;
+  v5.pumpOffMa = 900;
+  v5.applyNominal(24);
+  ChannelConfig c = ChannelConfig::fromV5(v5);
+  CHECK(c.validate(v5) == nullptr);
+  // As in 3.5.11: both clamps and the INA226 #1 shunt are pumps with the v5 thresholds; INA226 #2 is not.
+  CHECK(c.pump[CUR_CLAMP1].pump && c.pump[CUR_CLAMP2].pump && c.pump[CUR_INA1].pump && !c.pump[CUR_INA2].pump);
+  CHECK_EQ(c.pump[CUR_CLAMP2].onMa, 1500);
+  CHECK_EQ(c.pump[CUR_INA2].offMa, 900);
+  CHECK_EQ(c.volt[0].lowMv, 21600);  // 0.9 x 24 V
+  CHECK_EQ(c.volt[4].highMv, 30000);
+  CHECK_EQ(c.extra, 0);
+  CHECK(!c.syncFromV5(v5));
+  c.extra = ChannelConfig::kIna2I | ChannelConfig::kDiv1;
+  c.ina2.shuntUohm = 1500;
+  c.ina2.zeroNv = -2500;
+  c.ina2.gainPpm = 1010000;
+  c.ina2.invert = 1;
+  c.volt[1].gainPpm = 990000;
+  c.pump[CUR_INA2] = {1, 2000, 1200};
+  uint8_t b[ChannelConfig::kPackedSize];
+  c.pack(b);
+  ChannelConfig d;
+  CHECK(d.unpack(b, sizeof(b)));
+  CHECK_EQ(d.extra, c.extra);
+  CHECK_EQ(d.ina2.shuntUohm, 1500u);
+  CHECK_EQ(d.ina2.zeroNv, -2500);
+  CHECK_EQ(d.ina2.invert, 1);
+  CHECK_EQ(d.volt[1].gainPpm, 990000);
+  CHECK_EQ(d.pump[CUR_INA2].onMa, 2000);
+  CHECK(d.pump[CUR_INA2].pump == 1);
+  CHECK_EQ(d.v5OnMa, 1500);
+  CHECK(!d.unpack(b, sizeof(b) - 1));
+  b[0] = 2;
+  CHECK(!d.unpack(b, sizeof(b)));
+  c.pack(b);
+  b[1] = 0x40;  // unknown optional channel
+  CHECK(!d.unpack(b, sizeof(b)));
+}
+
+TEST(channel_config_validation_d108) {
+  SensorConfig v5;
+  ChannelConfig c = ChannelConfig::fromV5(v5);
+  CHECK(c.validate(v5) == nullptr);
+  c.pump[CUR_CLAMP2].offMa = 2000;
+  CHECK(c.validate(v5) != nullptr);
+  c = ChannelConfig::fromV5(v5);
+  c.volt[2].lowMv = c.volt[2].highMv;
+  CHECK(c.validate(v5) != nullptr);
+  c = ChannelConfig::fromV5(v5);
+  // INA226 #2 at 2 mOhm: limit 40.96 A; a pump threshold above it is refused only while the channel is read.
+  c.ina2.shuntUohm = 2000;
+  c.pump[CUR_INA2] = {1, 45000, 1000};
+  CHECK(c.validate(v5) == nullptr);
+  c.extra = ChannelConfig::kIna2I;
+  CHECK(c.validate(v5) != nullptr);
+  c.pump[CUR_INA2].onMa = 40000;
+  CHECK(c.validate(v5) == nullptr);
+  c.pump[CUR_INA2].pump = 0;
+  c.pump[CUR_INA2].onMa = 45000;
+  CHECK(c.validate(v5) == nullptr);  // not a pump: no threshold check against the shunt
+  // 48 V: no INA226 current at all (both inputs up to 36 V).
+  v5.applyNominal(48);
+  CHECK(c.validate(v5) != nullptr);
+  c.extra = ChannelConfig::kDiv1;
+  CHECK(c.validate(v5) == nullptr);
+  c.ina2.shuntUohm = 50;
+  CHECK(c.validate(v5) != nullptr);
+}
+
+TEST(channel_config_v5_mirror_and_sync_d108) {
+  SensorConfig v5;
+  ChannelConfig c = ChannelConfig::fromV5(v5);
+  // Pump 1 = clamp 1: its thresholds go into the v5 block (3.5.11 after a rollback reads them there).
+  c.pump[CUR_CLAMP1].onMa = 1800;
+  c.pump[CUR_CLAMP1].offMa = 700;
+  c.mirrorToV5(v5);
+  CHECK_EQ(v5.pumpOnMa, 1800);
+  CHECK_EQ(v5.pumpOffMa, 700);
+  c.v5OnMa = v5.pumpOnMa;
+  c.v5OffMa = v5.pumpOffMa;
+  CHECK(!c.syncFromV5(v5));
+  // Main pump switched to the INA226 shunt: its own thresholds and the v5 source are mirrored (D109).
+  c.main = CUR_INA1;
+  c.pump[CUR_INA1].onMa = 2500;
+  c.mirrorToV5(v5);
+  CHECK_EQ(v5.pumpOnMa, 2500);
+  CHECK_EQ(v5.current1Src, kCurSrcIna);
+  c.v5Src = v5.current1Src;
+  // Older firmware (rollback) changed the v5 thresholds: pump 1 and clamp 2 take them, the others stay.
+  c.v5OnMa = 2500;
+  c.v5OffMa = v5.pumpOffMa;
+  v5.pumpOnMa = 3000;
+  v5.pumpOffMa = 1000;
+  CHECK(c.syncFromV5(v5));
+  CHECK_EQ(c.pump[CUR_INA1].onMa, 3000);
+  CHECK_EQ(c.pump[CUR_CLAMP2].offMa, 1000);
+  CHECK_EQ(c.pump[CUR_CLAMP1].onMa, 1800);
+  CHECK(!c.syncFromV5(v5));
+}
+
+TEST(channel_ids_and_journal_sources_d108) {
+  SensorConfig v5;  // pump 1 = clamp
+  CHECK(std::string(chanName(CH_INA2_I)) == "ina2.i");
+  CHECK(std::string(chanName(CH_T1 )) == "t1");
+  CHECK(std::string(chanName((ChanId)(CH_T1 + 7))) == "t8");
+  CHECK(std::string(chanName(CH_W1)) == "w1");
+  CHECK_EQ(chanType(CH_SHT_T), 't');
+  CHECK_EQ(chanType(CH_SHT_H), 'h');
+  CHECK_EQ(chanType(CH_CLAMP2_I), 'i');
+  CHECK_EQ(chanType(CH_DIV3_V), 'v');
+  // Contract table (docs/SERVER_API_CHANNELS.md section 4).
+  CHECK_EQ(chanSrc(CH_INA1_V, v5, true), 0x11u);
+  CHECK_EQ(chanSrc(CH_DIV1_V, v5, true), 0x19u);
+  CHECK_EQ(chanSrc(CH_DIV1_V, v5, false), 0x11u);
+  CHECK_EQ(chanSrc(CH_INA1_V, v5, false), 0x15u);
+  CHECK_EQ(chanSrc(CH_INA2_V, v5, true), 0x16u);
+  CHECK_EQ(chanSrc(CH_DIV4_V, v5, true), 0x14u);
+  CHECK_EQ(chanSrc(CH_CLAMP1_I, v5, true), 0x21u);
+  CHECK_EQ(chanSrc(CH_INA1_I, v5, true), 0x24u);
+  CHECK_EQ(chanSrc(CH_CLAMP2_I, v5, true), 0x22u);
+  CHECK_EQ(chanSrc(CH_INA2_I, v5, true), 0x25u);
+  v5.current1Src = kCurSrcIna;
+  CHECK_EQ(chanSrc(CH_INA1_I, v5, true), 0x21u);
+  CHECK_EQ(chanSrc(CH_CLAMP1_I, v5, true), 0x23u);
+  CHECK_EQ(chanSrc((ChanId)(CH_T1 + 2), v5, true), 0x33u);
+  CHECK_EQ(chanSrc(CH_SHT_H, v5, true), 0x41u);
+  CHECK_EQ(chanSrc(CH_SHT_T, v5, true), 0x42u);
+  CHECK_EQ(chanSrc(CH_W1, v5, true), 0x51u);
+  // Slots and current ids agree both ways.
+  for (uint8_t src : {0, 1}) {
+    v5.current1Src = src;
+    for (uint8_t s = 0; s < kCurrentSlots; ++s) {
+      CurId k = curOfSlot(s, v5);
+      if (k != kCurIds) CHECK_EQ(slotOfCur(k, v5), s);
+    }
+    for (uint8_t k = 0; k < kCurIds; ++k) CHECK_EQ(curOfSlot(slotOfCur((CurId)k, v5), v5), (CurId)k);
+  }
+}
+
+TEST(channel_names_roundtrip_d108) {
+  ChannelNames n;
+  n.set(CH_INA1_I, "Помпа");
+  n.set(CH_W1, "12345678901234567890");
+  n.set(CH_INA3_V, "not in 3.5.x");  // ignored: the old block has no INA226 #3
+  uint8_t b[ChannelNames::kPackedSize];
+  n.pack(b);
+  CHECK_EQ(sizeof(b), (size_t)(1 + 21 * 21));  // the 3.5.12 layout
+  // Old order: index 1 = ina1.i, 20 = w1 (3.5.12..3.5.16 read it so).
+  CHECK(std::string((const char*)b + 1 + 1 * 21) == "Помпа");
+  CHECK(std::string((const char*)b + 1 + 20 * 21) == "12345678901234567890");
+  ChannelNames m;
+  CHECK(m.unpack(b, sizeof(b)));
+  CHECK(std::string(m.of(CH_INA1_I)) == "Помпа");
+  CHECK(std::string(m.of(CH_W1)) == "12345678901234567890");
+  CHECK(m.of(CH_T1)[0] == 0);
+  CHECK(m.of(CH_INA3_V)[0] == 0);
+  // A 32-byte name is cut to 20 bytes on a character boundary.
+  m.set(CH_T1, "Морозилка-камера");  // 31 bytes
+  CHECK(std::string(m.of(CH_T1)) == "Морозилка-");  // 19 bytes: the 11th letter would split
+  CHECK(!m.unpack(b, sizeof(b) - 1));
 }
 
 // ---------- config and maths ----------
@@ -1015,17 +1239,28 @@ struct FakeIna : FakeDevice {
 };
 
 TEST(ina226_detect_configure_read) {
-  CHECK_EQ(kInaConfig, 0x4526);
+  CHECK_EQ(kInaConfig, 0x4527);  // shunt and bus, continuous (D106)
   FakeI2c bus;
   FakeIna dev;
   bus.devs[kInaAddr] = &dev;
   Ina226 ina(bus);
   CHECK(ina.begin());
-  CHECK_EQ(dev.regs[0], 0x4526);
+  CHECK_EQ(dev.regs[0], 0x4527);
   dev.regs[0x02] = 10088;  // 12.610 V
   int32_t uv = 0;
   CHECK(ina.readBusUv(uv));
   CHECK_EQ(uv, 12610000);
+  // Shunt register: signed, 2.5 uV per step; the limits count as saturated.
+  bool sat = true;
+  int32_t nv = 0;
+  dev.regs[0x01] = 2000;  // 5 mV = 0.5 A on 10 mOhm
+  CHECK(ina.readShuntNv(nv, sat) && nv == 5000000 && !sat);
+  dev.regs[0x01] = (uint16_t)(int16_t)-400;  // reversed terminals: -1 mV
+  CHECK(ina.readShuntNv(nv, sat) && nv == -1000000 && !sat);
+  dev.regs[0x01] = 0x7FFF;
+  CHECK(ina.readShuntNv(nv, sat) && sat && nv == 81917500);
+  dev.regs[0x01] = 0x8000;
+  CHECK(ina.readShuntNv(nv, sat) && sat && nv == -kInaShuntFullNv);
   dev.regs[0xFF] = 0x2261;  // die revision 1 (MJKDZ module): same chip
   CHECK(ina.begin());
   dev.regs[0xFF] = 0x1234;  // another chip at 0x40
@@ -1462,13 +1697,22 @@ TEST(engine_missing_temp_humidity_once_a_day) {
 
 // Voltage (D78): no alarm for a value out of limits since start (reference record only); below 1 V is
 // "no voltage": NO_VOLTAGE / VOLTAGE_BACK once on each change during work, held 10 s, never at start.
-TEST(engine_voltage_no_alarm_at_start_and_no_voltage_state) {
+// Recording rules without the normal range (D100 tests): Priority off for every channel, so no ALARM_* edges.
+static void noPriority(SensorEngine& e) {
+  SensorConfig v5;
+  ChannelConfig cc = ChannelConfig::fromV5(v5);
+  cc.prio = 0;
+  e.configure(v5, cc);
+}
+
+TEST(engine_voltage_no_voltage_state_without_priority) {
   auto feed = [](SensorEngine& e, int32_t mv, uint64_t from, uint64_t to) {
     for (uint64_t t = from; t < to; t += 1000) e.voltage(0, uvForMv(mv), t);
   };
   Captured c;
   SensorEngine e(Captured::sink, &c);
   e.reset(false, true);
+  noPriority(e);
   feed(e, 0, 0, 60000);  // nothing connected at start
   CHECK_EQ(c.ev.size(), (size_t)1);
   CHECK(c.ev[0].type == EV_VALUE && (c.ev[0].flags & LF_REFERENCE));
@@ -1493,19 +1737,21 @@ TEST(engine_voltage_no_alarm_at_start_and_no_voltage_state) {
   CHECK_EQ(c.count(EV_NO_VOLTAGE), (size_t)1);
   CHECK_EQ(c.count(EV_ALARM_RAISED) + c.count(EV_ALARM_CLEARED), (size_t)0);
 
-  // Above the high limit from the start: reference only; after a normal value the alarm works.
-  for (int32_t startMv : {16000, 10000}) {
+  // With Priority (D111): out of norm from the start is an edge with REFERENCE after 10 s (no D78 rule any more).
+  for (int32_t startMv : {16000, 10000, 0}) {
     Captured c2;
     SensorEngine f(Captured::sink, &c2);
     f.reset(false, true);
-    feed(f, startMv, 0, 120000);
+    feed(f, startMv, 0, 9000);
     CHECK_EQ(c2.count(EV_ALARM_RAISED), (size_t)0);
-    CHECK_EQ(c2.count(EV_VALUE), (size_t)1);
-    CHECK(!f.alarmActive(SRC_VOLT));
-    feed(f, 12600, 120000, 130000);
-    feed(f, startMv, 130000, 145000);
-    CHECK_EQ(c2.count(EV_ALARM_RAISED), (size_t)1);  // from normal to out of limits during work
-    CHECK_EQ(c2.count(EV_NO_VOLTAGE), (size_t)0);
+    feed(f, startMv, 9000, 120000);
+    CHECK_EQ(c2.count(EV_ALARM_RAISED), (size_t)1);
+    const LogEventInput* r = c2.last(EV_ALARM_RAISED);
+    CHECK(r && (r->flags & LF_REFERENCE) && (r->flags & LF_THRESHOLD));
+    CHECK_EQ((r->flags & LF_HIGH) != 0, startMv == 16000);  // HIGH only above hi; not for low or no voltage
+    CHECK(r->valueI32() >= startMv - 2 && r->valueI32() <= startMv + 2);  // ADC rounding
+    CHECK(f.alarmActive(SRC_VOLT));
+    CHECK_EQ(c2.count(EV_NO_VOLTAGE), (size_t)0);  // NO_VOLTAGE still never at start
   }
 }
 
@@ -1526,23 +1772,27 @@ TEST(sensor_config_defaults_and_migration_d100) {
   old.stepMv = 100;  // what 3.5.6 and older stored by default
   old.gapS = 10;
   old.pack(b);
-  CHECK_EQ(b[0], 4);
+  CHECK_EQ(b[0], 5);
+  const size_t v4 = SensorConfig::kPackedSizeV3;  // 3.5.7..3.5.10 stored the first 154 bytes as v4
   b[0] = 3;
   SensorConfig r;
-  CHECK(r.unpack(b, sizeof(b)));
+  CHECK(r.unpack(b, v4));
   CHECK_EQ(r.stepMv, 200);  // old defaults become the new ones
   CHECK_EQ(r.gapS, 60);
   b[0] = 4;  // stored by 3.5.7: the owner's choice stays
-  CHECK(r.unpack(b, sizeof(b)));
+  CHECK(r.unpack(b, v4));
   CHECK_EQ(r.stepMv, 100);
   CHECK_EQ(r.gapS, 10);
   old.stepMv = 150;  // changed by the owner before 3.5.7: stays
   old.pack(b);
   b[0] = 3;
-  CHECK(r.unpack(b, sizeof(b)));
+  CHECK(r.unpack(b, v4));
   CHECK_EQ(r.stepMv, 150);
   CHECK_EQ(r.gapS, 10);
-  b[0] = 5;
+  CHECK(!r.unpack(b, sizeof(b)));  // v3 with the v5 size
+  b[0] = 4;
+  CHECK(!r.unpack(b, sizeof(b)));
+  b[0] = 6;
   CHECK(!r.unpack(b, sizeof(b)));
 }
 
@@ -1561,6 +1811,7 @@ TEST(engine_voltage_noise_near_thresholds_d100) {
   Captured c2;
   SensorEngine f(Captured::sink, &c2);
   f.reset(false, true);
+  noPriority(f);
   for (uint64_t t = 0; t < 60000; t += 1000) f.voltage(0, uvForMv(12600), t);
   for (uint64_t t = 60000; t < 3660000; t += 1000) f.voltage(0, uvForMv(t % 3000 ? 900 : 1100), t);
   for (uint64_t t = 3660000; t < 7260000; t += 1000) f.voltage(0, uvForMv((int32_t)(t / 1000 % 7) * 90), t);
@@ -1622,6 +1873,8 @@ TEST(engine_start_without_voltage_d100) {
     Captured c;
     SensorEngine own(Captured::sink, &c);
     own.reset(false, true);
+    noPriority(own);
+  noPriority(own);
     restoreFrom(own, log);
     for (uint64_t t = from; t < to; t += 1000) own.voltage(0, uvForMv(mv), t);
     log.insert(log.end(), c.ev.begin(), c.ev.end());
@@ -1636,6 +1889,8 @@ TEST(engine_start_without_voltage_d100) {
     Captured c;
     SensorEngine e(Captured::sink, &c);
     e.reset(false, true);
+    noPriority(e);
+  noPriority(e);
     restoreFrom(e, log);
     for (uint64_t t = 0; t < 30000; t += 1000) e.voltage(0, uvForMv(300), t);
     for (uint64_t t = 30000; t < 90000; t += 1000) e.voltage(0, uvForMv(12600), t);
@@ -1654,6 +1909,7 @@ TEST(engine_start_without_voltage_d100) {
   Captured c;
   SensorEngine e(Captured::sink, &c);
   e.reset(false, true);
+  noPriority(e);
   restoreFrom(e, log);
   for (uint64_t t = 0; t < 30000; t += 1000) e.voltage(0, uvForMv(150), t);
   for (uint64_t t = 30000; t < 60000; t += 1000) e.voltage(0, uvForMv(12600), t);
@@ -1664,6 +1920,7 @@ TEST(engine_start_without_voltage_d100) {
   Captured c2;
   SensorEngine f(Captured::sink, &c2);
   f.reset(false, true);
+  noPriority(f);
   restoreFrom(f, l2);
   for (uint64_t t = 0; t < 60000; t += 1000) f.voltage(0, uvForMv(0), t);
   CHECK_EQ(c2.ev.size(), (size_t)1);
@@ -1699,6 +1956,7 @@ TEST(engine_forget_recorded_after_log_clear_d100) {
   Captured c2;
   SensorEngine f(Captured::sink, &c2);
   f.reset(false, true);
+  noPriority(f);
   for (uint64_t t = 0; t < 30000; t += 1000) f.voltage(0, uvForMv(12600), t);
   for (uint64_t t = 30000; t < 60000; t += 1000) f.voltage(0, uvForMv(0), t);
   CHECK_EQ(c2.count(EV_NO_VOLTAGE), (size_t)1);
@@ -1744,4 +2002,589 @@ TEST(engine_no_pump_run_while_current_sensor_not_present_d101) {
   for (uint64_t t = 36100000; t < 36105000; t += 100) e.current(0, 1990000, t);
   CHECK(!e.pump(0).running);
   CHECK_EQ(c.count(EV_PUMP_ON), (size_t)1);
+}
+
+// ---------- D106: pump 1 current from the INA226 shunt ----------
+
+TEST(sensor_config_v5_ina_current_d106) {
+  SensorConfig def;
+  CHECK_EQ(def.current1Src, kCurSrcHsts);  // as up to 3.5.10
+  CHECK_EQ(def.shuntUohm, 10000u);
+  CHECK_EQ(inaLimitMa(10000), 8192);  // 81.92 mV / 10 mOhm
+  CHECK_EQ(inaLimitMa(100000), 819);
+  CHECK_EQ(inaLimitMa(500), 163840);
+  // A v4 blob of 3.5.10 keeps every setting and gets the clamp as pump 1 source.
+  SensorConfig old;
+  old.pumpOnMa = 2500;
+  old.pumpOffMa = 1200;
+  old.volt[0].gainPpm = 1010000;
+  uint8_t b[SensorConfig::kPackedSize];
+  old.pack(b);
+  b[0] = 4;
+  memset(b + SensorConfig::kPackedSizeV3, 0xEE, SensorConfig::kPackedSize - SensorConfig::kPackedSizeV3);
+  SensorConfig r;
+  CHECK(r.unpack(b, SensorConfig::kPackedSizeV3));
+  CHECK_EQ(r.pumpOnMa, 2500);
+  CHECK_EQ(r.volt[0].gainPpm, 1010000);
+  CHECK_EQ(r.current1Src, kCurSrcHsts);
+  CHECK_EQ(r.shuntUohm, 10000u);
+  CHECK_EQ(r.inaGainPpm, 1000000);
+  // v5 round trip.
+  SensorConfig c;
+  c.current1Src = kCurSrcIna;
+  c.inaInvert = 1;
+  c.shuntUohm = 750;
+  c.inaZeroNv = -12500;
+  c.inaGainPpm = 1030000;
+  c.pack(b);
+  CHECK(r.unpack(b, sizeof(b)));
+  CHECK(r.inaCurrent());
+  CHECK_EQ(r.inaInvert, 1);
+  CHECK_EQ(r.shuntUohm, 750u);
+  CHECK_EQ(r.inaZeroNv, -12500);
+  CHECK_EQ(r.inaGainPpm, 1030000);
+  // Validation.
+  SensorConfig v;
+  v.current1Src = 2;
+  CHECK(v.validate() != nullptr);
+  v = SensorConfig();
+  v.shuntUohm = 99;
+  CHECK(v.validate() != nullptr);
+  v.shuntUohm = 1000001;
+  CHECK(v.validate() != nullptr);
+  v = SensorConfig();
+  v.inaZeroNv = 500001;
+  CHECK(v.validate() != nullptr);
+  v = SensorConfig();
+  v.inaGainPpm = 1200001;
+  CHECK(v.validate() != nullptr);
+  v = SensorConfig();
+  v.current1Src = kCurSrcIna;
+  CHECK(v.validate() == nullptr);
+  v.applyNominal(48);
+  CHECK(v.validate() != nullptr);  // the INA226 inputs end at 36 V
+  v.current1Src = kCurSrcHsts;
+  CHECK(v.validate() == nullptr);
+  v = SensorConfig();
+  v.current1Src = kCurSrcIna;
+  v.shuntUohm = 100000;  // 100 mOhm: limit 0.819 A, default on threshold 1 A can never be reached
+  CHECK(v.validate() != nullptr);
+  v.pumpOnMa = 700;
+  v.pumpOffMa = 400;
+  CHECK(v.validate() == nullptr);
+}
+
+TEST(ina_shunt_maths_and_calibration_d106) {
+  CHECK_EQ(shuntMa(5000000, 0, 10000, 1000000), 500);      // 5 mV / 10 mOhm
+  CHECK_EQ(shuntMa(-5000000, 0, 10000, 1000000), -500);
+  CHECK_EQ(shuntMa(5025000, 25000, 10000, 1000000), 500);  // zero offset removed
+  CHECK_EQ(shuntMa(30000000, 0, 10000, 1100000), 3300);    // gain 1.1
+  CHECK_EQ(shuntMa(81917500, 0, 500, 1000000), 163835);
+  int32_t z = 0;
+  int32_t quiet[4] = {5000, 7500, 2500, 5000};
+  CHECK(shuntZeroFromSamples(quiet, 4, z) && z == 5000);
+  int32_t running[4] = {30000000, 30000000, 30000000, 30000000};  // pump on: refused
+  CHECK(!shuntZeroFromSamples(running, 4, z));
+  CHECK_EQ(z, 5000);
+  int32_t g = 0;
+  CHECK(currentGainFromReference(3000, 3150, g) && g == 1050000);
+  CHECK(!currentGainFromReference(3000, 3700, g));  // more than 20 % away
+  CHECK(!currentGainFromReference(3000, 2300, g));
+  CHECK(!currentGainFromReference(80, 84, g));      // pump off: nothing to calibrate
+  CHECK_EQ(g, 1050000);
+}
+
+static SensorConfig inaConfig() {
+  SensorConfig cfg;
+  cfg.current1Src = kCurSrcIna;
+  cfg.shuntUohm = 10000;  // 10 mOhm, limit 8.192 A
+  return cfg;
+}
+
+static void feedShunt(SensorEngine& e, int32_t ma, uint64_t fromMs, uint64_t toMs, bool ok = true) {
+  for (uint64_t t = fromMs; t < toMs; t += 100) e.shuntCurrent(0, ok, ma * 10000, false, t);  // mA x 10 mOhm = nV
+}
+
+TEST(engine_ina_current_pump_runs_d106) {
+  Captured c;
+  SensorEngine e(Captured::sink, &c);
+  e.reset(false, true);
+  e.configure(inaConfig());
+  feedShunt(e, 0, 0, 31000);
+  CHECK(e.presenceOf(SRC_CURRENT) == Presence::Present);
+  CHECK(e.amps(0).valid && e.amps(0).value == 0);
+  feedShunt(e, 3000, 31000, 31500);  // 0.5 s: not a start
+  feedShunt(e, 0, 31500, 32000);
+  CHECK(!e.pump(0).running);
+  feedShunt(e, 3000, 32000, 33500);  // the ADS1115 thresholds: on 1 A for 1 s
+  CHECK(e.pump(0).running);
+  CHECK_EQ(c.count(EV_PUMP_ON), (size_t)1);
+  CHECK_EQ(e.amps(0).value, 3000);
+  feedShunt(e, 0, 33500, 36000);
+  CHECK(!e.pump(0).running);
+  CHECK_EQ(c.count(EV_PUMP_OFF), (size_t)1);
+  // Reversed terminals: the same magnitude runs the pump; the signed value shows the direction.
+  feedShunt(e, -3000, 36000, 38000);
+  CHECK(e.pump(0).running);
+  CHECK_EQ(e.amps(0).value, 3000);
+  CHECK_EQ(e.signedMa(0), -3000);
+  SensorConfig inv = inaConfig();
+  inv.inaInvert = 1;
+  e.configure(inv);
+  feedShunt(e, -3000, 38000, 38100);
+  CHECK_EQ(e.signedMa(0), 3000);
+  CHECK_EQ(e.amps(0).value, 3000);
+  CHECK_EQ(e.shuntRawMa(0), 3000);
+  // Zero offset and gain from the settings.
+  SensorConfig cal = inaConfig();
+  cal.inaZeroNv = 100000;    // 0.1 mV = 10 mA
+  cal.inaGainPpm = 1100000;
+  e.configure(cal);
+  e.shuntCurrent(0, true, 30100000, false, 40000);
+  CHECK_EQ(e.amps(0).value, 3300);
+  CHECK_EQ(e.shuntRawMa(0), 3000);
+}
+
+TEST(engine_ina_out_of_range_is_not_a_pump_start_d106) {
+  Captured c;
+  SensorEngine e(Captured::sink, &c);
+  e.reset(false, true);
+  e.configure(inaConfig());
+  feedShunt(e, 0, 0, 31000);
+  for (uint64_t t = 31000; t < 41000; t += 100) e.shuntCurrent(0, true, 81917500, true, t);  // 10 s saturated
+  CHECK(!e.pump(0).running);
+  CHECK(!e.amps(0).valid);
+  CHECK_EQ(c.count(EV_PUMP_ON), (size_t)0);
+  CHECK_EQ(c.count(EV_SENSOR_RANGE), (size_t)1);  // once
+  CHECK_EQ(c.last(EV_SENSOR_RANGE)->valueI32(), 8192);
+  feedShunt(e, 0, 41000, 42000);
+  CHECK(e.amps(0).valid);
+  // While running, an overload reading neither ends nor restarts the run.
+  feedShunt(e, 3000, 42000, 44000);
+  CHECK(e.pump(0).running);
+  for (uint64_t t = 44000; t < 50000; t += 100) e.shuntCurrent(0, true, -kInaShuntFullNv, true, t);
+  CHECK(e.pump(0).running);
+  CHECK_EQ(c.count(EV_PUMP_ON), (size_t)1);
+  CHECK_EQ(c.count(EV_PUMP_OFF), (size_t)0);
+  feedShunt(e, 0, 50000, 53000);
+  CHECK(!e.pump(0).running);
+  CHECK_EQ(c.count(EV_PUMP_OFF), (size_t)1);
+}
+
+TEST(engine_ina_missing_is_no_signal_not_running_d106) {
+  Captured c;
+  SensorEngine e(Captured::sink, &c);
+  e.reset(false, true);
+  e.configure(inaConfig());
+  feedShunt(e, 0, 0, 5000, false);  // INA226 not found at start
+  CHECK(e.presenceOf(SRC_CURRENT) == Presence::Missing);
+  CHECK(!e.amps(0).valid);
+  CHECK_EQ(c.count(EV_SENSOR_MISSING), (size_t)1);
+  CHECK_EQ(c.last(EV_SENSOR_MISSING)->source, SRC_CURRENT);
+  feedShunt(e, 3000, 5000, 20000);  // answers again: values at once, pump detection only once present (30 s)
+  CHECK(e.amps(0).valid);
+  CHECK(!e.pump(0).running);
+  feedShunt(e, 0, 20000, 40000);
+  CHECK(e.presenceOf(SRC_CURRENT) == Presence::Present);
+  feedShunt(e, 3000, 40000, 42000);
+  CHECK(e.pump(0).running);
+  feedShunt(e, 3000, 42000, 80000, false);  // chip lost while running: run dropped after 30 s, no PUMP_OFF
+  CHECK(e.presenceOf(SRC_CURRENT) == Presence::Lost);
+  CHECK(!e.pump(0).running);
+  CHECK(!e.amps(0).valid);
+  CHECK_EQ(c.count(EV_PUMP_OFF), (size_t)0);
+}
+
+// ---------- engine: channel slots (D108) ----------
+
+TEST(engine_pump_on_ina2_slot_with_own_thresholds_d108) {
+  Captured c;
+  SensorEngine e(Captured::sink, &c);
+  e.reset(false, true);
+  SensorConfig v5;  // pump 1 = clamp
+  ChannelConfig cc = ChannelConfig::fromV5(v5);
+  cc.extra = ChannelConfig::kIna2I;
+  cc.ina2.shuntUohm = 2000;  // 2 mOhm: 1 A = 2 mV = 2,000,000 nV
+  cc.pump[CUR_INA2] = {1, 2000, 1500};
+  cc.prioFromPumps();  // 3.6.0: pump runs follow Priority (D111)
+  e.configure(v5, cc);
+  const uint8_t s = kCsInaFirst + 1;
+  for (uint64_t t = 0; t < 31000; t += 100) e.shuntCurrent(s, true, 0, false, t);
+  CHECK(e.presenceOf(SRC_CURRENT + s) == Presence::Present);
+  for (uint64_t t = 31000; t < 33000; t += 100) e.shuntCurrent(s, true, 1800 * 2000, false, t);  // 1.8 A < 2 A
+  CHECK(!e.pump(s).running);
+  CHECK_EQ(e.amps(s).value, 1800);
+  for (uint64_t t = 33000; t < 34500; t += 100) e.shuntCurrent(s, true, 2500 * 2000, false, t);
+  CHECK(e.pump(s).running);
+  const LogEventInput* on = c.last(EV_PUMP_ON);
+  CHECK(on && on->source == SRC_CURRENT + s);  // 0x25
+  for (uint64_t t = 34500; t < 37000; t += 100) e.shuntCurrent(s, true, 1000 * 2000, false, t);
+  CHECK(!e.pump(s).running);
+  const LogEventInput* off = c.last(EV_PUMP_OFF);
+  CHECK(off && off->source == 0x25u);
+  CHECK_EQ(e.day().current().pumpCount[0] + e.day().current().pumpCount[1], 0);  // the server counts this pump
+  // Its own shunt settings: zero, gain, invert, saturation limit.
+  cc.ina2.zeroNv = 200000;  // 0.2 mV = 100 mA at 2 mOhm
+  cc.ina2.invert = 1;
+  cc.prioFromPumps();  // 3.6.0: pump runs follow Priority (D111)
+  e.configure(v5, cc);
+  e.shuntCurrent(s, true, 1100 * 2000, false, 40000);
+  CHECK_EQ(e.amps(s).value, 1000);
+  CHECK_EQ(e.signedMa(s), -1000);
+  CHECK_EQ(e.shuntCal(s).shuntUohm, 2000u);
+  CHECK_EQ(e.shuntCal(0).shuntUohm, v5.shuntUohm);  // slot 0 = INA226 #1 settings (when it is I1)
+}
+
+TEST(engine_current_without_pump_flag_is_only_measured_d108) {
+  Captured c;
+  SensorEngine e(Captured::sink, &c);
+  e.reset(false, true);
+  SensorConfig v5;
+  ChannelConfig cc = ChannelConfig::fromV5(v5);
+  cc.pump[CUR_CLAMP1].pump = 0;  // I1 (clamp 1) is a consumer, not a pump
+  cc.prioFromPumps();  // 3.6.0: pump runs follow Priority (D111)
+  e.configure(v5, cc);
+  feedCurrent(e, 0, 0, 31000);
+  feedCurrent(e, 5000, 31000, 40000);
+  CHECK(!e.pump(0).running);
+  CHECK_EQ(c.count(EV_PUMP_ON), (size_t)0);
+  CHECK(e.amps(0).valid && e.amps(0).value == 5000);
+  cc.pump[CUR_CLAMP1].pump = 1;  // a pump again
+  cc.prioFromPumps();  // 3.6.0: pump runs follow Priority (D111)
+  e.configure(v5, cc);
+  feedCurrent(e, 5000, 40000, 42000);
+  CHECK(e.pump(0).running);
+  cc.pump[CUR_CLAMP1].pump = 0;  // flag removed while running: the run is forgotten without PUMP_OFF
+  cc.prioFromPumps();  // 3.6.0: pump runs follow Priority (D111)
+  e.configure(v5, cc);
+  CHECK(!e.pump(0).running);
+  CHECK_EQ(c.count(EV_PUMP_OFF), (size_t)0);
+  // Clamp 1 in slot 2 (pump 1 = INA226 shunt) uses the clamp 1 zero.
+  SensorConfig ina = v5;
+  ina.current1Src = kCurSrcIna;
+  ina.zeroUv[0] = 2450000;
+  e.configure(ina, ChannelConfig::fromV5(ina));
+  e.current(kCsClamp1, 2450000 / 2, 50000);  // node = zero / 2: 0 A with the clamp 1 zero
+  CHECK(e.amps(kCsClamp1).valid && e.amps(kCsClamp1).value == 0);
+  CHECK_EQ(e.lastAdcUv(kCsClamp1), 1225000);
+}
+
+TEST(engine_ina2_voltage_slot_d108) {
+  Captured c;
+  SensorEngine e(Captured::sink, &c);
+  e.reset(false, true);
+  SensorConfig v5;
+  ChannelConfig cc = ChannelConfig::fromV5(v5);
+  const uint8_t s = kVsInaFirst + 1;  // ina2.v: 0x16
+  cc.volt[s - kVoltChannels].gainPpm = 1010000;
+  cc.volt[s - kVoltChannels].lowMv = 11500;
+  e.configure(v5, cc);
+  e.voltageBus(s, 12000000, 0);
+  CHECK(e.volt(s).valid);
+  CHECK_EQ(e.volt(s).value, 12120);  // own gain
+  const LogEventInput* ref = c.last(EV_VALUE);
+  CHECK(ref && ref->source == 0x16u && (ref->flags & LF_REFERENCE));
+  for (uint64_t t = 1000; t <= 12000; t += 1000) e.voltageBus(s, 11200000, t);  // 11.31 V < own 11.5 V
+  CHECK(e.alarmActive(0x16));
+  CHECK(!e.alarmActive(SRC_VOLT));
+  // Last recorded value restored from the log for the new slot as for V1..V4.
+  Captured c2;
+  SensorEngine f(Captured::sink, &c2);
+  f.reset(false, true);
+  f.configure(v5, cc);
+  f.restoreRecord(EV_VALUE, 0, 0x16, 12120);
+  f.voltageBus(s, 12000000, 0);
+  CHECK_EQ(c2.count(EV_VALUE), (size_t)0);  // unchanged: no new reference
+  // INA226 #2 optional: missing at start is info, gated once a day; lost drops the voltage value.
+  CHECK(dailyMissingDevice(SRC_DEV_INA2));
+  e.presence(SRC_DEV_INA2, true, 0);
+  e.presence(SRC_DEV_INA2, false, 13000);
+  e.presence(SRC_DEV_INA2, false, 44000);
+  CHECK(e.presenceOf(SRC_DEV_INA2) == Presence::Lost);
+  CHECK(!e.volt(s).valid);
+  CHECK_EQ(c.last(EV_SENSOR_LOST)->severity, SEV_INFO);
+}
+
+// ---------- 3.5.13: block ch2, main pump (D109) ----------
+
+TEST(channel_config2_from_3_5_12_and_roundtrip_d109) {
+  SensorConfig v5;
+  v5.current1Src = kCurSrcIna;
+  v5.pumpOnMs = 1500;
+  v5.pumpOffMs = 3000;
+  v5.tempLowC10 = -50;
+  v5.tempHighC10 = 450;
+  // 3.5.12 block (v1) as stored, then no ch2: the 3.5.13 fields come from v5.
+  ChannelConfig c12 = ChannelConfig::fromV5(v5);
+  c12.extra = ChannelConfig::kIna2I;
+  c12.ina2.shuntUohm = 500;
+  c12.pump[CUR_INA2].pump = 1;
+  c12.pump[CUR_INA2].onMa = 4000;
+  uint8_t b1[ChannelConfig::kPackedSize];
+  c12.pack(b1);
+  ChannelConfig c;
+  CHECK(c.unpack(b1, sizeof(b1)));
+  c.init2FromV5(v5);
+  CHECK_EQ(c.main, (uint8_t)CUR_INA1);
+  CHECK_EQ(c.v5Src, kCurSrcIna);
+  CHECK_EQ(c.pump[CUR_INA2].onMs, 1500);
+  CHECK_EQ(c.pump[CUR_CLAMP2].offMs, 3000);
+  CHECK_EQ(c.tempLow(3, v5), -50);
+  CHECK_EQ(c.ina2.shuntUohm, 500u);  // 3.5.12 fields kept
+  CHECK(!c.fixMain());               // INA226 #1 is flagged (fromV5): stays main
+  CHECK(c.validate(v5) == nullptr);
+  // New settings, round trip of both blocks; ch2 after v1 keeps the v1 fields.
+  c.main = CUR_INA2;
+  c.ina1V = 0;
+  c.clampGainPpm[1] = 1012345;
+  c.tempOwn = 0x05;
+  c.tLowC10[2] = 100;
+  c.tHighC10[2] = 300;
+  c.shtAlarm = ChannelConfig::kShtRh;
+  c.rhLow = 30;
+  c.rhHigh = 70;
+  c.pump[CUR_INA2].onMs = 500;
+  c.pump[CUR_INA2].offMs = 9000;
+  CHECK(c.validate(v5) == nullptr);
+  uint8_t b2[ChannelConfig::kPacked2Size];
+  c.pack(b1);
+  c.pack2(b2);
+  ChannelConfig r;
+  CHECK(r.unpack(b1, sizeof(b1)));
+  CHECK(r.unpack2(b2, sizeof(b2)));
+  CHECK_EQ(r.main, (uint8_t)CUR_INA2);
+  CHECK_EQ(r.ina1V, 0);
+  CHECK_EQ(r.clampGainPpm[1], 1012345);
+  CHECK_EQ(r.tempLow(2, v5), 100);
+  CHECK_EQ(r.tempHigh(2, v5), 300);
+  CHECK_EQ(r.tempLow(1, v5), -50);   // common
+  CHECK_EQ(r.rhHigh, 70);
+  CHECK_EQ(r.pump[CUR_INA2].offMs, 9000);
+  CHECK_EQ(r.pump[CUR_INA2].onMa, 4000);
+  CHECK_EQ(r.ina2.shuntUohm, 500u);
+  // Bad blocks are refused and change nothing.
+  b2[0] = 9;
+  CHECK(!r.unpack2(b2, sizeof(b2)));
+  b2[0] = ChannelConfig::kVersion2;
+  b2[1] = CUR_CLAMP2;  // clamp 2 cannot be the main pump
+  CHECK(!r.unpack2(b2, sizeof(b2)));
+  CHECK(!r.unpack2(b2, sizeof(b2) - 1));
+  CHECK_EQ(r.main, (uint8_t)CUR_INA2);
+}
+
+TEST(channel_config2_main_pump_mirror_and_rollback_d109) {
+  SensorConfig v5;
+  ChannelConfig c = ChannelConfig::fromV5(v5);
+  // Main pump on INA226 #2: v5 says "HSTS016L" (3.5.11 / 3.5.12 after a rollback use clamp 1), mainInaN set.
+  c.main = CUR_INA2;
+  c.extra = 0;
+  c.pump[CUR_INA2] = {1, 2000, 800, 700, 2500};
+  c.mirrorToV5(v5);
+  CHECK_EQ(v5.current1Src, kCurSrcHsts);
+  CHECK_EQ(v5.mainInaN, 2);
+  CHECK_EQ(v5.pumpOnMa, 2000);
+  CHECK_EQ(v5.pumpOffMs, 2500);
+  CHECK(v5.validate() == nullptr);
+  CHECK_EQ(mainCur(v5), CUR_INA2);
+  // Slots: main in slot 0 (journal 0x21), clamp 1 in its own slot, INA226 #1 in its own, clamp 2 in slot 1.
+  CHECK_EQ(curOfSlot(0, v5), CUR_INA2);
+  CHECK_EQ(curOfSlot(1, v5), CUR_CLAMP2);
+  CHECK_EQ(curOfSlot(kCsClamp1, v5), CUR_CLAMP1);
+  CHECK_EQ(curOfSlot(kCsInaFirst, v5), CUR_INA1);
+  CHECK_EQ(curOfSlot(kCsInaFirst + 1, v5), kCurIds);
+  CHECK_EQ(slotOfCur(CUR_INA2, v5), 0);
+  CHECK_EQ(slotOfCur(CUR_CLAMP1, v5), kCsClamp1);
+  CHECK(c.inaCurrentOn(2, v5) && !c.inaCurrentOn(1, v5) && !c.clamp1On(v5));
+  CHECK_EQ(chanSrc(CH_INA2_I, v5, true), 0x21u);
+  CHECK_EQ(chanSrc(CH_CLAMP1_I, v5, true), 0x23u);
+  c.v5OnMa = v5.pumpOnMa; c.v5OffMa = v5.pumpOffMa; c.v5OnMs = v5.pumpOnMs; c.v5OffMs = v5.pumpOffMs; c.v5Src = v5.current1Src;
+  CHECK(!c.syncFromV5(v5));
+  // Rolled back to 3.5.12, pump 1 switched there to the INA226 #1 shunt, delays changed: back on 3.5.13 it is
+  // the main pump and takes the delays; INA226 #2 keeps its own settings.
+  v5.current1Src = kCurSrcIna;
+  v5.mainInaN = 0;  // not stored in v5
+  v5.pumpOnMs = 3000;
+  CHECK(c.syncFromV5(v5));
+  CHECK_EQ(c.main, (uint8_t)CUR_INA1);
+  CHECK_EQ(c.pump[CUR_INA1].onMs, 3000);
+  CHECK_EQ(c.pump[CUR_INA2].onMs, 700);
+  CHECK_EQ(c.pump[CUR_INA2].onMa, 2000);
+  // fixMain: the main pump loses its flag -> the first flagged candidate; none flagged -> stays.
+  c.pump[CUR_INA1].pump = 0;
+  c.pump[CUR_INA2].pump = 0;
+  c.pump[CUR_CLAMP1].pump = 1;
+  CHECK(c.fixMain());
+  CHECK_EQ(c.main, (uint8_t)CUR_CLAMP1);
+  c.pump[CUR_INA2].pump = 1;
+  CHECK(!c.fixMain());  // clamp 1 is still flagged: the owner's choice stays
+  c.pump[CUR_CLAMP1].pump = 0;
+  CHECK(c.fixMain());
+  CHECK_EQ(c.main, (uint8_t)CUR_INA2);
+  c.pump[CUR_INA2].pump = 0;
+  CHECK(!c.fixMain());
+  CHECK_EQ(c.main, (uint8_t)CUR_INA2);
+  // 48 V: no INA226 main pump.
+  c.main = CUR_INA2;
+  SensorConfig v48 = v5;
+  v48.applyNominal(48);
+  v48.current1Src = kCurSrcHsts;
+  CHECK(c.validate(v48) != nullptr);
+  c.main = CUR_CLAMP1;
+  c.applyNominal(48);
+  CHECK(c.validate(v48) == nullptr);
+  // Bad 3.5.13 values.
+  c.pump[CUR_CLAMP1].onMs = 50;
+  CHECK(c.validate(v5) != nullptr);
+  c.pump[CUR_CLAMP1].onMs = 1000;
+  c.clampGainPpm[0] = 700000;
+  CHECK(c.validate(v5) != nullptr);
+  c.clampGainPpm[0] = 1000000;
+  c.tempOwn = 1;
+  c.tLowC10[0] = 500;
+  c.tHighC10[0] = 400;
+  CHECK(c.validate(v5) != nullptr);
+}
+
+TEST(engine_pump_delays_per_channel_and_clamp_gain_d109) {
+  Captured c;
+  SensorEngine e(Captured::sink, &c);
+  e.reset(false, true);
+  SensorConfig v5;  // main pump = clamp 1 (slot 0)
+  ChannelConfig cc = ChannelConfig::fromV5(v5);
+  cc.pump[CUR_CLAMP1].onMs = 300;
+  cc.pump[CUR_CLAMP1].offMs = 5000;
+  e.configure(v5, cc);
+  feedCurrent(e, 0, 0, 31000);
+  feedCurrent(e, 3000, 31000, 31400);  // 0.4 s above: on after 0.3 s (v5 says 1 s)
+  CHECK(e.pump(0).running);
+  feedCurrent(e, 0, 31400, 34400);  // 3 s below: still on (off after 5 s)
+  CHECK(e.pump(0).running);
+  feedCurrent(e, 0, 34400, 37000);
+  CHECK(!e.pump(0).running);
+  // Clamp gain: the reading scales, the raw value (for the calibration) does not.
+  cc.clampGainPpm[0] = 1100000;
+  e.configure(v5, cc);
+  feedCurrent(e, 2000, 37000, 37200);
+  CHECK(e.amps(0).value >= 2195 && e.amps(0).value <= 2205);
+  CHECK(e.clampRawMa(0) >= 1995 && e.clampRawMa(0) <= 2005);
+  int32_t g = 0;
+  CHECK(currentGainFromReference(e.clampRawMa(0), 2100, g));
+  CHECK(g >= 1048000 && g <= 1052000);
+}
+
+TEST(engine_own_temperature_limits_and_humidity_alarms_d109) {
+  Captured c;
+  SensorEngine e(Captured::sink, &c);
+  e.reset(false, true);
+  SensorConfig v5;  // common limits -10..60 C
+  ChannelConfig cc = ChannelConfig::fromV5(v5);
+  cc.tempOwn = 0x02;  // T2: own 0..30 C
+  cc.tLowC10[1] = 0;
+  cc.tHighC10[1] = 300;
+  e.configure(v5, cc);
+  for (uint64_t t = 0; t < 12000; t += 1000) {
+    e.temperature(0, 40000, t);  // T1 at 40 C: within the common limits
+    e.temperature(1, 40000, t);  // T2 at 40 C: above its own 30 C
+  }
+  CHECK_EQ(c.count(EV_ALARM_RAISED), (size_t)1);
+  CHECK_EQ(c.last(EV_ALARM_RAISED)->source, SRC_TEMP + 1);
+  // Humidity: no alarm while off (as before), then with limits on.
+  for (uint64_t t = 12000; t < 24000; t += 1000) e.humidity(90000, 25000, t);
+  CHECK_EQ(c.count(EV_ALARM_RAISED), (size_t)1);
+  cc.prio |= chBit(CH_SHT_T) | chBit(CH_SHT_H);  // 3.6.0: Priority (ch2.shtAlarm is its mirror)
+  cc.rhHigh = 80;
+  cc.shtHighC10 = 200;  // 20 C
+  e.configure(v5, cc);
+  for (uint64_t t = 24000; t < 36000; t += 1000) e.humidity(90000, 25000, t);
+  CHECK_EQ(c.count(EV_ALARM_RAISED), (size_t)3);
+  bool rh = false, st = false;
+  for (auto& ev : c.ev)
+    if (ev.type == EV_ALARM_RAISED) {
+      rh |= ev.source == SRC_HUMIDITY;
+      st |= ev.source == SRC_SHT_TEMP;
+    }
+  CHECK(rh && st);
+  for (uint64_t t = 36000; t < 48000; t += 1000) e.humidity(70000, 15000, t);
+  CHECK_EQ(c.count(EV_ALARM_CLEARED), (size_t)2);
+}
+
+TEST(engine_main_pump_on_ina2_d109) {
+  Captured c;
+  SensorEngine e(Captured::sink, &c);
+  e.reset(false, true);
+  SensorConfig v5;
+  ChannelConfig cc = ChannelConfig::fromV5(v5);
+  cc.main = CUR_INA2;
+  cc.ina2.shuntUohm = 2000;
+  cc.pump[CUR_INA2] = {1, 2000, 1500, 500, 1000};
+  cc.mirrorToV5(v5);
+  cc.prioFromPumps();  // 3.6.0: pump runs follow Priority (D111)
+  e.configure(v5, cc);
+  for (uint64_t t = 0; t < 31000; t += 100) e.shuntCurrent(0, true, 0, false, t);
+  for (uint64_t t = 31000; t < 31700; t += 100) e.shuntCurrent(0, true, 2500 * 2000, false, t);
+  CHECK(e.pump(0).running);
+  CHECK(c.last(EV_PUMP_ON) && c.last(EV_PUMP_ON)->source == SRC_CURRENT);  // 0x21: the main pump
+  CHECK_EQ(e.shuntCal(0).shuntUohm, 2000u);
+  // ADS1115 #2 lost: the INA226 #2 main pump keeps running.
+  e.presence(SRC_DEV_ADS_I, true, 31700);
+  e.presence(SRC_DEV_ADS_I, false, 31800);
+  e.presence(SRC_DEV_ADS_I, false, 70000);
+  CHECK(e.pump(0).running);
+  for (uint64_t t = 70000; t < 71500; t += 100) e.shuntCurrent(0, true, 0, false, t);
+  CHECK(!e.pump(0).running);
+  CHECK_EQ(e.day().current().pumpCount[0], 1);  // the simple summary counts the main pump
+}
+
+TEST(channel_config2_main_pump_prefers_a_channel_switched_on_d109) {
+  SensorConfig v5;
+  ChannelConfig c = ChannelConfig::fromV5(v5);  // ina1.i, clamp1.i, clamp2.i marked "pump" (as in 3.5.11)
+  c.main = CUR_INA1;
+  c.extra = ChannelConfig::kIna2I;  // INA226 #2 current switched on; clamp 1 is not (no clamp fitted)
+  c.pump[CUR_INA2].pump = 1;
+  c.pump[CUR_INA1].pump = 0;  // the owner unmarks the main pump
+  CHECK(c.fixMain());
+  CHECK_EQ(c.main, (uint8_t)CUR_INA2);  // not clamp 1, which is marked but not read
+  // Nothing marked is switched on: the first marked one.
+  c.extra = 0;
+  c.pump[CUR_INA2].pump = 0;
+  CHECK(c.fixMain());
+  CHECK_EQ(c.main, (uint8_t)CUR_CLAMP1);
+}
+
+TEST(engine_pump_runs_today_by_slot_for_the_status_screen_d109) {
+  Captured c;
+  SensorEngine e(Captured::sink, &c);
+  e.reset(false, true);
+  SensorConfig v5;
+  ChannelConfig cc = ChannelConfig::fromV5(v5);
+  cc.extra = ChannelConfig::kIna2I;
+  cc.ina2.shuntUohm = 2000;
+  cc.pump[CUR_INA2] = {1, 2000, 1500};
+  cc.prioFromPumps();  // 3.6.0: pump runs follow Priority (D111)
+  e.configure(v5, cc);
+  const uint8_t s = kCsInaFirst + 1;
+  for (uint64_t t = 0; t < 31000; t += 100) e.shuntCurrent(s, true, 0, false, t);
+  for (int run = 0; run < 2; ++run) {
+    uint64_t t0 = 31000 + run * 20000;
+    for (uint64_t t = t0; t < t0 + 6000; t += 100) e.shuntCurrent(s, true, 2500 * 2000, false, t);
+    for (uint64_t t = t0 + 6000; t < t0 + 10000; t += 100) e.shuntCurrent(s, true, 0, false, t);
+  }
+  CHECK_EQ(c.count(EV_PUMP_OFF), (size_t)2);
+  CHECK_EQ(e.runsToday(s), 2);
+  CHECK(e.secToday(s) >= 10 && e.secToday(s) <= 14);
+  CHECK_EQ(e.runsToday(0), 0);
+  CHECK_EQ(e.day().current().pumpCount[0] + e.day().current().pumpCount[1], 0);  // the day summary is unchanged
+}
+
+TEST(channel_state_no_signal_before_out_of_range_d109) {
+  // on, devFound, noSignal, rangeOut, valid, alarm, noVolt
+  CHECK(std::string(channelState(true, true, true, true, false, false, false)) == "no signal");  // stale range flag
+  CHECK(std::string(channelState(true, false, true, true, false, false, false)) == "not found");
+  CHECK(std::string(channelState(true, true, false, true, false, false, false)) == "beyond sensor range");
+  CHECK(std::string(channelState(false, true, true, true, true, true, true)) == "off");
+  CHECK(std::string(channelState(true, false, false, true, true, false, false)) == "not found");
+  CHECK(std::string(channelState(true, true, false, false, false, false, false)) == "waiting");
+  CHECK(std::string(channelState(true, true, false, false, true, true, true)) == "alarm");
+  CHECK(std::string(channelState(true, true, false, false, true, false, true)) == "no voltage");
+  CHECK(std::string(channelState(true, true, false, false, true, false, false)) == "found");
 }

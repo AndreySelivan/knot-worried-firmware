@@ -4,6 +4,16 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/build/page-tests"; mkdir -p "$OUT"
 status=0
+# Every id once in the page (static markup and the id="..." literals the script writes): a repeated id makes
+# getElementById return the wrong element (3.5.13: the channel summary went into the hidden History table).
+if ! python3 - "$ROOT" <<'PY'
+import re,sys,collections
+s=open(sys.argv[1]+'/firmware/central/src/app/index_html.h').read()
+d=[i for i,n in collections.Counter(re.findall(r'\bid="([A-Za-z][\w-]*)"',s)).items() if n>1]
+print('ids: '+('repeated '+', '.join(d) if d else 'each once'))
+sys.exit(1 if d else 0)
+PY
+then status=1; fi
 for t in "$ROOT"/tests/page/*_test.js; do
   name="$(basename "$t" _test.js)"
   python3 - "$ROOT" "$t" "$OUT/$name.js" <<'PY'

@@ -43,6 +43,13 @@ enum class Key : uint8_t {
   LogProfile,     // ym-log/profile u8: 0 work, 1 debug
   SensorCfg,      // ym-sens/cfg blob (core/sensor_config)
   SumToday,       // ym-sum/today blob (core/daily_summary)
+  TempRoms,       // ym-sens/roms blob: DS18B20 ROM of each T<n> (core/temp_slots, D108)
+  ChannelCfg,     // ym-sens/ch blob: channel settings next to the v5 block (core/sensor_config, D108)
+  ChannelNames,   // ym-sens/names blob: local channel names (core/channels, D108)
+  ChannelCfg2,    // ym-sens/ch2 blob: 3.5.13 channel settings (main pump, delays, clamp gain, limits; D109)
+  ChannelCfg3,    // ym-sens/ch3 blob: 3.6.0 Priority, show, norms, INA226 #3 / #4 (core/sensor_config, D111)
+  ChannelNames2,  // ym-sens/nm2 blob: names up to 32 bytes by channel (core/channels, D111)
+  ChannelWords,   // ym-sens/words blob: words instead of numbers (core/channels, D111)
   Count_
 };
 

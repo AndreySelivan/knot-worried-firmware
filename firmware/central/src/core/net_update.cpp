@@ -545,4 +545,50 @@ Verdict Confirmer::step(const ConfirmInput& in, int32_t& reason) {
   return Verdict::Confirm;  // no station (or sending off) for 10 min: the self-test decides
 }
 
+std::string pendingText(uint32_t mask) {
+  static const struct { uint32_t bit; const char* text; } kNames[] = {
+      {PB_NETWORK, "Wi-Fi (station or access point)"}, {PB_HEARTBEAT, "first heartbeat accepted by the server"},
+      {PB_NVS, "settings storage (NVS)"},               {PB_NVS_SEC, "key storage (NVS secrets)"},
+      {PB_LOG, "log writes"},                           {PB_TASKS, "all tasks running"},
+      {PB_FORCED, "forced failure (test build)"}};
+  std::string o;
+  uint32_t known = 0;
+  for (const auto& n : kNames) {
+    known |= n.bit;
+    if (mask & n.bit) o += (o.empty() ? "" : ", ") + std::string(n.text);
+  }
+  if (mask & ~known) {
+    char b[32];
+    snprintf(b, sizeof(b), "other (0x%lx)", (unsigned long)(mask & ~known));
+    o += (o.empty() ? "" : ", ") + std::string(b);
+  }
+  return o;
+}
+
+std::string rollbackNote(int32_t reason, RunEnd end, bool checked, uint32_t pendingMask, const char* restartWhy) {
+  if (reason == RB_SELF_TEST) {
+    std::string p = pendingText(pendingMask & ~(uint32_t)PB_HEARTBEAT);
+    return "self-test failed: " + (p.empty() ? std::string("not passed within 120 s") : p);
+  }
+  if (reason == RB_NO_HEARTBEAT) return "no heartbeat accepted by the server within 10 min";
+  if (reason != RB_DID_NOT_START) return "";
+  std::string o;
+  switch (end) {
+    case RunEnd::PowerLost: o = "power was lost before confirmation"; break;
+    case RunEnd::Brownout: o = "supply voltage dropped (brownout) before confirmation"; break;
+    case RunEnd::Crash: o = "new firmware crashed before confirmation"; break;
+    case RunEnd::Watchdog: o = "watchdog restart before confirmation"; break;
+    case RunEnd::Restart:
+      o = "restarted before confirmation";
+      if (restartWhy && restartWhy[0]) o += std::string(" (") + restartWhy + ")";
+      break;
+    case RunEnd::ResetButton: o = "reset button pressed before confirmation"; break;
+    case RunEnd::Usb: o = "reset over USB before confirmation"; break;
+    default: o = "new firmware did not start"; break;
+  }
+  if (!checked) o += "; stopped before its first self-test (10 s)";
+  else if (pendingMask) o += "; still waiting for: " + pendingText(pendingMask);
+  return o;
+}
+
 }  // namespace yota

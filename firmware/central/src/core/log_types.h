@@ -95,6 +95,10 @@ constexpr uint32_t SRC_DEV_ADS_V = 0x61;
 constexpr uint32_t SRC_DEV_ADS_I = 0x62;
 constexpr uint32_t SRC_DEV_INA = 0x63;  // INA226, voltage of channel 1
 constexpr uint32_t SRC_DEV_SHT = 0x64;
+constexpr uint32_t SRC_DEV_INA2 = 0x65;  // INA226 #2 (0x41), D108
+// INA226 #3 (0x42) and #4 (0x43), 3.6.0 (D111, owner decision).
+constexpr uint32_t SRC_DEV_INA3 = 0x66;
+constexpr uint32_t SRC_DEV_INA4 = 0x67;
 
 // Measurement metric / unit codes (VALUE, ALARM_*, SENSOR_RANGE, PUMP_ON).
 enum Metric : uint8_t { MET_VOLTAGE = 1, MET_CURRENT = 2, MET_TEMPERATURE = 3, MET_HUMIDITY = 4, MET_WATER = 5 };
@@ -102,6 +106,7 @@ enum Unit : uint8_t { UNIT_V = 1, UNIT_A = 2, UNIT_C = 3, UNIT_RH = 4, UNIT_STAT
 
 // CALIBRATED data[4]: what changed.
 constexpr uint8_t CAL_ZERO = 1, CAL_GAIN = 2, CAL_OFFSET = 3;
+constexpr uint8_t CAL_SHUNT_ZERO = 4;  // INA226 shunt zero, value in nV (D106); CAL_GAIN on a pump = current gain
 
 enum Severity : uint8_t { SEV_INFO = 0, SEV_WARN = 1, SEV_ALARM = 2 };
 
@@ -111,7 +116,10 @@ constexpr uint8_t LF_TRUST_MASK = 0x06;
 constexpr uint8_t LF_TRUST_SHIFT = 1;
 constexpr uint8_t LF_THRESHOLD = 0x08;
 constexpr uint8_t LF_SIM = 0x10;
-constexpr uint8_t LF_REFERENCE = 0x20;
+constexpr uint8_t LF_REFERENCE = 0x20;  // VALUE: first record of a channel; ALARM_RAISED: evaluation started out of norm
+// ALARM_* edges (D111, docs/SERVER_API_CHANNELS_V2_DRAFT.md section 7).
+constexpr uint8_t LF_ENDED = 0x40;  // ALARM_CLEARED: the channel is no longer evaluated (not "back to normal")
+constexpr uint8_t LF_HIGH = 0x80;   // ALARM_RAISED: above the upper bound
 
 // SETTINGS_CHANGED group ids.
 enum SettingsGroup : int32_t { SG_WIFI = 1, SG_SERVER = 2, SG_AP = 3, SG_SENSORS = 4, SG_LOG = 5 };

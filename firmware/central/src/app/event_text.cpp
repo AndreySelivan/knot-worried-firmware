@@ -6,9 +6,14 @@
 
 using namespace ylog;
 
+// Journal sources of the channels added in 3.5.12 (D108): their code always names the same channel.
 String sourceName(uint32_t source) {
   if (source >= SRC_VOLT && source < SRC_VOLT + 4) return "V" + String(source - SRC_VOLT + 1);
+  if (source >= SRC_VOLT + 4 && source < SRC_VOLT + 8) return "INA226 #" + String(source - SRC_VOLT - 3) + " voltage";
+  if (source == SRC_VOLT + 8) return "divider 1 voltage";
   if (source >= SRC_CURRENT && source < SRC_CURRENT + 2) return "pump " + String(source - SRC_CURRENT + 1);
+  if (source == SRC_CURRENT + 2) return "clamp 1 current";
+  if (source >= SRC_CURRENT + 3 && source < SRC_CURRENT + 7) return "INA226 #" + String(source - SRC_CURRENT - 2) + " current";
   if (source >= SRC_TEMP && source < SRC_TEMP + 8) return "T" + String(source - SRC_TEMP + 1);
   switch (source) {
     case SRC_CENTRAL:    return "central";
@@ -17,7 +22,8 @@ String sourceName(uint32_t source) {
     case SRC_WATER:      return "bilge water sensor";
     case SRC_DEV_ADS_V:  return "ADS1115 #1 (voltages)";
     case SRC_DEV_ADS_I:  return "ADS1115 #2 (current)";
-    case SRC_DEV_INA:    return "INA226 (V1 voltage)";
+    case SRC_DEV_INA:    return "INA226 #1 (0x40)";
+    case SRC_DEV_INA2:   return "INA226 #2 (0x41)";
     case SRC_DEV_SHT:    return "humidity sensor (SHT)";
     default:             return "source " + String(source, HEX);
   }
@@ -31,18 +37,22 @@ String measurementText(const uint8_t data[6]) {
   return String(milli / 1000.0, decimals) + unit;
 }
 
-String eventText(uint8_t type, uint8_t severity, uint32_t source, const uint8_t data[6]) {
+String eventText(uint8_t type, uint8_t severity, uint32_t source, const uint8_t data[6], uint8_t flags) {
   int32_t v = (int32_t)getU32(data);
   String src = sourceName(source);
   if (type >= EV_SENSOR_MISSING && type <= EV_SENSOR_FOUND && source >= SRC_CURRENT && source < SRC_CURRENT + 2)
     src = "current sensor of pump " + String(source - SRC_CURRENT + 1) + " (no signal at the ADC)";
+  else if (type >= EV_SENSOR_MISSING && type <= EV_SENSOR_FOUND && source >= SRC_CURRENT && source < SRC_CURRENT + 7)
+    src += " (no signal)";
   if (source == SRC_WATER) {
     if (type == EV_SENSOR_MISSING) return "Water sensor fault at start (leak to ground, short or broken wire)";
     if (type == EV_SENSOR_LOST) return "Water sensor fault (leak to ground, short or broken wire)";
     if (type == EV_SENSOR_FOUND) return "Water sensor working";
     if (type == EV_SENSOR_UNSTABLE) return "Water sensor unstable: " + String((uint32_t)v) + " changes in the last hour";
   }
-  String pump = String(source >= SRC_CURRENT ? source - SRC_CURRENT + 1 : 0);
+  // "Pump 1" / "Pump 2" as before; a pump on another current channel (D108) is named by its channel.
+  String pump = source >= SRC_CURRENT && source < SRC_CURRENT + 2 ? String(source - SRC_CURRENT + 1)
+                                                                  : "(" + sourceName(source) + ")";
   switch (type) {
     case EV_BOOT:            return "Central module started (reset reason " + String(v) + ")";
     case EV_WIFI_CONNECTED:  return v < 0 ? String("Wi-Fi connected") : "Wi-Fi connected (slot " + String(v) + ")";
@@ -77,13 +87,22 @@ String eventText(uint8_t type, uint8_t severity, uint32_t source, const uint8_t 
     case EV_SENSOR_UNSTABLE: return "Sensor unstable: " + src + ", " + String((uint32_t)v) + " changes in the last hour";
     case EV_NO_VOLTAGE:      return "No voltage: " + src + " " + measurementText(data);
     case EV_VOLTAGE_BACK:    return "Voltage back: " + src + " " + measurementText(data);
-    case EV_SENSOR_RANGE:    return "Reading out of sensor range: " + src + " " + measurementText(data);
+    case EV_SENSOR_RANGE:    return "Reading beyond sensor range: " + src + " " + measurementText(data);
     case EV_CALIBRATED:
       if (data[4] == CAL_ZERO) return "Current zero calibrated: " + src + " " + String(v / 1e6, 4) + " V";
+      if (data[4] == CAL_SHUNT_ZERO) return "Current zero calibrated: " + src + " INA226 shunt " + String(v / 1e6, 4) + " mV";
+      if (data[4] == CAL_GAIN && source >= SRC_CURRENT && source < SRC_CURRENT + 7)
+        return "Current gain calibrated: " + src + " " + String(v / 1e6, 6);
       if (data[4] == CAL_GAIN) return "Voltage gain calibrated: " + src + " " + String(v / 1e6, 6);
       return "Voltage offset calibrated: " + src + " " + String(v) + " mV";
-    case EV_ALARM_RAISED:    return "Alarm: " + src + " " + measurementText(data);
-    case EV_ALARM_CLEARED:   return "Alarm cleared: " + src + " " + measurementText(data);
+    case EV_ALARM_RAISED: {  // D111: one state per channel with Priority; no voltage (< 1 V, not HIGH) is out of norm
+      bool noVolt = data[5] == UNIT_V && (int32_t)getU32(data) < 1000 && !(flags & LF_HIGH);
+      return String(noVolt ? "No voltage: " : flags & LF_HIGH ? "Out of normal range (above): " : "Out of normal range: ") + src +
+             " " + measurementText(data) + (flags & LF_REFERENCE ? " (when checking started)" : "");
+    }
+    case EV_ALARM_CLEARED:
+      if (flags & LF_ENDED) return "Not checked any more: " + src + " (no value for 30 s, Priority or normal range changed, channel off or moved, or simulation)";
+      return "Back to normal: " + src + " " + measurementText(data);
     case EV_SETTINGS_CHANGED:
       if (v == SG_WIFI) return "Wi-Fi settings changed";
       if (v == SG_SERVER) return "Server address setting updated";

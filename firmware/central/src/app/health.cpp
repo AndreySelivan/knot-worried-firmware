@@ -51,15 +51,20 @@ uint32_t selfTest(uint32_t& info, bool& network) {
   return fail;
 }
 
-void reportSelfTest(uint32_t fail, uint32_t info, bool network) {
-  const char* req[] = {"nvs", "nvs_sec", "log", "tasks", "", "", "", "forced failure (test build)"};
+String optionalMissing(uint32_t info) {
   const char* opt[] = {"RTC DS3231", "ADS1115 #1 (voltages)", "ADS1115 #2 (current)", "DS18B20", "SHT humidity"};
-  Serial.printf("[selftest] %s | network %s\n", fail ? "FAILED" : "passed", network ? "up" : "not up yet");
-  for (int i = 0; i < 8; ++i)
-    if (fail & (1u << i)) Serial.printf("[selftest]   FAIL: %s\n", req[i]);
   String missing;
   for (int i = 0; i < 5; ++i)
     if (info & (1u << (i + 4))) missing += String(missing.length() ? ", " : "") + opt[i];
+  return missing;
+}
+
+void reportSelfTest(uint32_t fail, uint32_t info, bool network) {
+  const char* req[] = {"nvs", "nvs_sec", "log", "tasks", "", "", "", "forced failure (test build)"};
+  Serial.printf("[selftest] %s | network %s\n", fail ? "FAILED" : "passed", network ? "up" : "not up yet");
+  for (int i = 0; i < 8; ++i)
+    if (fail & (1u << i)) Serial.printf("[selftest]   FAIL: %s\n", req[i]);
+  String missing = optionalMissing(info);
   Serial.printf("[selftest]   not present (optional): %s\n", missing.length() ? missing.c_str() : "none");
   log_task::post(ylog::LogEventInput::make(ylog::EV_SELF_TEST, fail ? ylog::SEV_WARN : ylog::SEV_INFO).count(fail));
 }
@@ -150,10 +155,11 @@ void tick() {
       selfTestReported = true;
       reportSelfTest(fail, info, network);
     }
-    ota::onSelfTest(fail == 0 && network, millis());
+    ota::onSelfTest(fail, network, millis(), optionalMissing(info).c_str());
   }
   if (const char* why = restartReason.load()) {
     Serial.printf("Restarting: %s\n", why);
+    ota::noteRestart(why);
     sensors::saveDayForRestart();
     log_task::flushNow(3000);
     Serial.flush();

@@ -1,6 +1,7 @@
 #include "log_task.h"
 
 #include <esp_random.h>
+#include <esp_timer.h>
 #include <freertos/semphr.h>
 
 #include <atomic>
@@ -40,6 +41,12 @@ struct Writing {
   ~Writing() { --writers; }
 };
 uint32_t lastFlushMs = 0;
+// Channels v2 (D111): ALARM_* edges of this boot by source and the newest stored seq, both under mtx, so "chv.o"
+// and "lh" describe the same moment; the time of the last stored record (any task) for the life sign.
+ysens::EdgeSet edges;
+uint32_t lastSeq = 0;
+portMUX_TYPE appendMux = portMUX_INITIALIZER_UNLOCKED;
+uint64_t lastAppendAt = 0;
 
 struct Lock {
   Lock() { xSemaphoreTake(mtx, portMAX_DELAY); }
@@ -58,11 +65,21 @@ void write(const LogEventInput& ev, const Stamp& when) {
     store = storedInProfile(ev.type, profile.load(), anchors.find((uint16_t)storage::bootId(), off, tr));
     if (store) seq = elog->append(ev, when);
     writeErrs = elog->stats().writeErrors;
+    if (seq) {
+      lastSeq = seq;
+      edges.apply(ev.type, ev.flags, ev.source);
+      uint64_t now = (uint64_t)(esp_timer_get_time() / 1000);
+      portENTER_CRITICAL(&appendMux);
+      lastAppendAt = now;
+      portEXIT_CRITICAL(&appendMux);
+    }
     if (store && ev.type == EV_TIME_ANCHOR) anchors.add((uint16_t)storage::bootId(), (uint32_t)ev.valueI32(), when.trust);
   }
-  String text = eventText(ev.type, ev.severity, ev.source, ev.data);
+  String text = eventText(ev.type, ev.severity, ev.source, ev.data, ev.flags);
   if (ev.flags & LF_SIM) text = "[sim] " + text;
   String id = store ? String(seq) : String("-");  // "-": not stored in the work profile
+  if (ev.type == EV_ALARM_RAISED && (ev.flags & LF_REFERENCE))  // stand check of G1 (D111 section 12.1)
+    text += " [REFERENCE at uptime " + String((unsigned long)(esp_timer_get_time() / 1000000)) + " s]";
   if (when.utc) Serial.printf("[EVENT %s] %s | %s t%u\n", id.c_str(), text.c_str(), time_svc::iso(when.utc).c_str(), when.trust);
   else Serial.printf("[EVENT %s] %s\n", id.c_str(), text.c_str());
 }
@@ -106,6 +123,7 @@ bool begin(uint32_t deviceId) {
   }
   elog->forEach(0, [](const LogRecord& r, void*) {
     if (r.type == EV_TIME_ANCHOR) anchors.add(r.bootId, getU32(r.data), r.timeTrust());
+    lastSeq = r.seq;
     return true;
   }, nullptr);
   printStats(Serial);
@@ -268,7 +286,32 @@ bool clearLog() {
   flushNow(2000);
   Writing w;
   Lock l;
-  return elog->clear();
+  bool ok = elog->clear();
+  edges.clear();
+  lastSeq = 0;
+  elog->forEach(0, [](const LogRecord& r, void*) {
+    lastSeq = r.seq;
+    return true;
+  }, nullptr);
+  return ok;
+}
+
+void edgeState(ysens::EdgeSet& out, uint32_t& lh) {
+  if (!elog) {
+    out.clear();
+    lh = 0;
+    return;
+  }
+  Lock l;
+  out = edges;
+  lh = lastSeq;
+}
+
+uint64_t lastAppendMs() {
+  portENTER_CRITICAL(&appendMux);
+  uint64_t t = lastAppendAt;
+  portEXIT_CRITICAL(&appendMux);
+  return t;
 }
 
 bool setLogPct(uint8_t pct) {

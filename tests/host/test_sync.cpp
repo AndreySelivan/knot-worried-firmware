@@ -76,6 +76,10 @@ struct FakeServer : Transport {
     uint32_t sentAt = 0;
   };
   bool newFields = true;   // heartbeat with linked / claim_pending (contract update)
+  bool chans = false;      // knows channels (D108): answers "ch_rev"
+  bool chStore = true;     // stores a received "chd"
+  bool chV2 = false;       // channels v2 (D111): answers "ch_v":2 next to "ch_rev"
+  std::string chRev;       // revision of the stored description
   bool mailFails = false;  // 503 mail_failed
   // 403 {"detail":...} (D102): on every request with the key / on claim only; "" = off. Body as given.
   std::string deny403, claim403;
@@ -196,6 +200,13 @@ struct FakeServer : Transport {
         r.body += std::string(",\"linked\":") + (d.linked ? "true" : "false") + ",\"email_masked\":\"" +
                   (d.linked ? m : "") + "\",\"claim_pending\":" + (!d.linked && !d.pendingEmail.empty() ? "true" : "false") +
                   ",\"claim_email_masked\":\"" + (d.linked ? "" : m) + "\"";
+      }
+      if (chans) {
+        size_t at = json.find("\"chd\":");
+        std::string rev;
+        if (at != std::string::npos && chStore && jsonString(json.substr(at + 6), "r", rev)) chRev = rev;
+        r.body += ",\"ch_rev\":\"" + chRev + "\"";
+        if (chV2) r.body += ",\"ch_v\":2";
       }
       r.body += "}";
       return r;
@@ -1339,4 +1350,303 @@ TEST(sync_claim_409_429_503_answers) {
     CHECK_EQ(r.srv.count("/api/v1/device/register"), reg);  // never a new registration
     CHECK_EQ(r.srv.count("/api/v1/device/claim"), 1u);      // the claim is not repeated by itself
   }
+}
+
+// D107: temp_c is T1; without any DS18B20 the SHT31 enclosure temperature goes there.
+TEST(sync_temp_c_from_sht_without_ds18b20_d107) {
+  SensorSnapshot o;
+  pickTemp(0, false, 0, true, 22965, o);  // the second board: SHT31 only
+  CHECK(o.hasTemp && o.tempMc == 22965);
+  CHECK(sensorsJson(o).find("\"temp_c\":23.0,") != std::string::npos);
+  pickTemp(0, false, 0, false, 0, o);  // neither sensor
+  CHECK(!o.hasTemp);
+  CHECK(sensorsJson(o).find("\"temp_c\":null,") != std::string::npos);
+  pickTemp(1, true, 18250, true, 22965, o);  // DS18B20 T1 wins
+  CHECK(o.hasTemp && o.tempMc == 18250);
+  pickTemp(2, false, 0, true, 22965, o);  // DS18B20 connected, no reading now: null, not the enclosure
+  CHECK(!o.hasTemp);
+  pickTemp(0, false, 0, true, -5450, o);
+  CHECK(sensorsJson(o).find("\"temp_c\":-5.5,") != std::string::npos);
+}
+
+// ---------- channels (D108) ----------
+
+namespace {
+ChannelsSnapshot g_ch;
+void channelsFake(ChannelsSnapshot& o) { o = g_ch; }
+bool hasChd(const std::string& b) { return b.find("\"chd\":") != std::string::npos; }
+bool hasChv(const std::string& b) { return b.find("\"chv\":") != std::string::npos; }
+// 1 INA226 (V1 + pump on its shunt) and the water sensor, as in docs/SERVER_API_CHANNELS.md section 7.
+void exampleChannels() {
+  g_ch = ChannelsSnapshot();
+  g_ch.n = 3;
+  ChannelEntry& v = g_ch.e[0];
+  v.id = "ina1.v"; v.type = 'v'; v.src = 17; v.decimals = 2;
+  v.prio = true; v.hasLo = v.hasHi = true; v.lo = 10800; v.hi = 15000;
+  v.valid = true; v.value = 12840;
+  ChannelEntry& i = g_ch.e[1];
+  i.id = "ina1.i"; i.type = 'i'; i.src = 33; i.decimals = 3; i.shuntUohm = 10000;
+  i.prio = true; i.onMa = 1000; i.offMa = 600;
+  i.valid = true; i.value = 0;
+  ChannelEntry& w = g_ch.e[2];
+  w.id = "w1"; w.type = 'w'; w.src = 81;
+  w.valid = true; w.value = 0;
+}
+std::vector<std::string> hbBodies(const FakeServer& s) {
+  std::vector<std::string> o;
+  for (size_t k = 0; k < s.paths.size(); ++k)
+    if (s.paths[k] == "/api/v1/device/heartbeat") o.push_back(s.bodies[k]);
+  return o;
+}
+}  // namespace
+
+TEST(sync_channels_json_d108) {
+  exampleChannels();
+  std::string arr = chdArray(g_ch, 1);
+  CHECK(arr == "[{\"id\":\"ina1.v\",\"t\":\"v\",\"src\":17,\"lo\":10.8,\"hi\":15},"
+               "{\"id\":\"ina1.i\",\"t\":\"i\",\"src\":33,\"sh\":10,\"pump\":1,\"on\":1,\"off\":0.6},"
+               "{\"id\":\"w1\",\"t\":\"w\",\"src\":81}]");
+  std::string rev = chanRev(arr);
+  CHECK_EQ(rev.size(), 4u);
+  CHECK(rev == chanRev(arr));  // same description, same revision (also after a restart)
+  CHECK(chvJson(g_ch, rev, 1) == "{\"r\":\"" + rev + "\",\"v\":[12.84,0.000,\"dry\"]}");
+  CHECK(chanRev("123456789") == "29b1");  // CRC-16/CCITT-FALSE check value
+  // Missing value, wet, clamp current with 2 decimals, temperature thresholds, shunt 0.5 mOhm, local name.
+  g_ch.e[0].valid = false;
+  g_ch.e[2].value = 1000;
+  g_ch.e[1].shuntUohm = 500;
+  std::strcpy(g_ch.e[1].name, "Помпа \"1\"");
+  CHECK(chvJson(g_ch, "abcd", 1) == "{\"r\":\"abcd\",\"v\":[null,0.000,\"wet\"]}");
+  CHECK(chdArray(g_ch, 1).find("\"sh\":0.5,") != std::string::npos);
+  CHECK(chdArray(g_ch, 1).find("\"n\":\"Помпа \\\"1\\\"\"") != std::string::npos);
+  ChannelsSnapshot t;
+  t.n = 2;
+  t.e[0].id = "clamp1.i"; t.e[0].type = 'i'; t.e[0].src = 35; t.e[0].decimals = 2; t.e[0].valid = true; t.e[0].value = 1234;
+  t.e[1].id = "t1"; t.e[1].type = 't'; t.e[1].src = 49; t.e[1].decimals = 1; t.e[1].prio = true;
+  t.e[1].hasLo = t.e[1].hasHi = true;
+  t.e[1].lo = -10000; t.e[1].hi = 60000; t.e[1].valid = true; t.e[1].value = -2450;
+  CHECK(chvJson(t, "0000", 1) == "{\"r\":\"0000\",\"v\":[1.23,-2.5]}");
+  CHECK(chdArray(t, 1).find("\"lo\":-10,\"hi\":60}") != std::string::npos);
+  t.n = 0;
+  CHECK(chdArray(t, 1) == "[]");
+  // UTF-8 kept, broken sequences and control characters dropped.
+  CHECK(jsonUtf8("Насос") == "\"Насос\"");
+  CHECK(jsonUtf8("a\xD0\tb\xFF" "c") == "\"abc\"");
+  CHECK(jsonUtf8("\xE2\x82") == "\"\"");
+}
+
+namespace {
+void attachChannels(Rig& r) {
+  r.cli = SyncClient();
+  Deps dd;
+  dd.kv = &r.kv; dd.creds = &r.creds; dd.http = &r.srv; dd.log = &r.src; dd.random = rnd; dd.event = onEvent;
+  dd.deviceId = "YM-A1B2C3D4E5F6"; dd.fw = "3.5.12"; dd.channels = channelsFake;
+  CHECK(r.cli.begin(dd));
+}
+}  // namespace
+
+TEST(sync_channels_not_sent_to_an_older_server_d108) {
+  exampleChannels();
+  Rig r;
+  attachChannels(r);
+  r.run(62 + 3 * 300);
+  auto hb = hbBodies(r.srv);
+  CHECK(hb.size() >= 3u);
+  for (auto& b : hb) CHECK(!hasChd(b) && !hasChv(b));  // the 3.5.11 heartbeat
+  CHECK(!r.cli.serverKnowsChannels());
+}
+
+TEST(sync_channels_with_a_server_that_knows_them_d108) {
+  exampleChannels();
+  Rig r;
+  r.srv.chans = true;
+  attachChannels(r);
+  r.run(62);
+  auto hb = hbBodies(r.srv);
+  // First heartbeat: the board does not know yet; the answer has ch_rev "" -> the next one at once with both.
+  CHECK_EQ(hb.size(), 2u);
+  CHECK(!hasChd(hb[0]) && !hasChv(hb[0]));
+  CHECK(hasChd(hb[1]) && hasChv(hb[1]));
+  std::string rev = chanRev(chdArray(g_ch, 1));
+  CHECK(hb[1].find(",\"chd\":{\"v\":1,\"r\":\"" + rev + "\",\"c\":[{\"id\":\"ina1.v\"") != std::string::npos);
+  CHECK(hb[1].find(",\"chv\":{\"r\":\"" + rev + "\",\"v\":[12.84,0.000,\"dry\"]}") != std::string::npos);
+  CHECK(hb[1].find("\"sensors\":") < hb[1].find("\"chd\":"));  // sensors stays, unchanged
+  CHECK(r.srv.chRev == rev && r.cli.serverChannelsRev() == rev);
+  // Next heartbeats: values only, at the normal period.
+  r.run(2 * 300);
+  hb = hbBodies(r.srv);
+  CHECK_EQ(hb.size(), 4u);
+  CHECK(!hasChd(hb[2]) && hasChv(hb[2]) && !hasChd(hb[3]));
+  // A new value changes only chv.
+  g_ch.e[0].value = 12900;
+  r.run(300);
+  hb = hbBodies(r.srv);
+  CHECK(!hasChd(hb.back()) && hb.back().find("[12.90,") != std::string::npos);
+  // Page saved, description changed: a heartbeat at once with the new description.
+  g_ch.e[1].onMa = 1200;
+  r.cli.limitsChanged();
+  CHECK_EQ(r.run(1), 1u);
+  hb = hbBodies(r.srv);
+  CHECK(hasChd(hb.back()) && hb.back().find("\"on\":1.2,") != std::string::npos);
+  std::string rev2 = chanRev(chdArray(g_ch, 1));
+  CHECK(rev2 != rev && r.srv.chRev == rev2);
+  // Saved without a change: nothing extra.
+  r.cli.limitsChanged();
+  CHECK_EQ(r.run(5), 0u);
+  // A channel appears (sensor connected): with the next regular heartbeat, not later.
+  g_ch.n = 4;
+  g_ch.e[3].id = "t1"; g_ch.e[3].type = 't'; g_ch.e[3].src = 49; g_ch.e[3].decimals = 1;
+  r.run(300);
+  hb = hbBodies(r.srv);
+  CHECK(hasChd(hb.back()) && hb.back().find("{\"id\":\"t1\"") != std::string::npos &&
+        hb.back().find(",null]}") != std::string::npos);
+  // Refresh every 6 hours.
+  size_t from = hbBodies(r.srv).size();
+  r.run(6 * 3600 + 300);
+  hb = hbBodies(r.srv);
+  size_t with = 0;
+  for (size_t k = from; k < hb.size(); ++k) with += hasChd(hb[k]);
+  CHECK_EQ(with, 1u);
+  // The server lost the description (other ch_rev): sent again at once.
+  r.srv.chRev = "dead";
+  size_t n = hbBodies(r.srv).size();
+  r.run(300);  // the regular heartbeat (values only) reveals it; the next one follows at once
+  hb = hbBodies(r.srv);
+  CHECK_EQ(hb.size(), n + 2);
+  CHECK(!hasChd(hb[n]) && hasChd(hb[n + 1]));
+  CHECK(r.srv.chRev == chanRev(chdArray(g_ch, 1)));
+  // Restart: the first accepted heartbeat after the server's answer carries it again.
+  attachChannels(r);
+  size_t before = hbBodies(r.srv).size();
+  r.run(62);
+  hb = hbBodies(r.srv);
+  CHECK(hb.size() >= before + 2);
+  CHECK(!hasChd(hb[before]) && hasChd(hb[before + 1]));
+}
+
+TEST(sync_channels_server_that_does_not_store_is_not_flooded_d108) {
+  exampleChannels();
+  Rig r;
+  r.srv.chans = true;
+  r.srv.chStore = false;  // answers ch_rev "" forever
+  attachChannels(r);
+  r.run(62 + 3 * 300);
+  auto hb = hbBodies(r.srv);
+  CHECK(hb.size() <= 6u);  // 2 at start, then the 5-minute period
+  for (size_t k = 1; k < hb.size(); ++k) CHECK(hasChd(hb[k]));  // offered again in every heartbeat
+  // The server drops channels support (rolled back): back to the 3.5.11 heartbeat.
+  r.srv.chans = false;
+  r.run(2 * 300);
+  hb = hbBodies(r.srv);
+  CHECK(hasChd(hb[hb.size() - 2]) || hasChv(hb[hb.size() - 2]));  // sent before the answer told
+  CHECK(!hasChd(hb.back()) && !hasChv(hb.back()));
+}
+
+// ---------- channels v2 (D111, docs/SERVER_API_CHANNELS_V2_DRAFT.md sections 3, 6, 9) ----------
+
+namespace {
+// Example 11.1 as the board fills it (names, words, Priority, out-of-norm bits) with lh 1207.
+void exampleV2() {
+  g_ch = ChannelsSnapshot();
+  g_ch.n = 3;
+  g_ch.lh = 1207;
+  ChannelEntry& v = g_ch.e[0];
+  v.id = "ina1.v"; v.type = 'v'; v.src = 17; v.decimals = 2; v.prio = true;
+  v.hasLo = v.hasHi = true; v.lo = 11800; v.hi = 15000;
+  std::strcpy(v.name, "Аккумулятор");
+  v.words.n = 3; v.words.b[0] = 11800; v.words.b[1] = 12200;
+  std::strcpy(v.words.t[0], "Разряжен"); std::strcpy(v.words.t[1], "Внимание"); std::strcpy(v.words.t[2], "Норма");
+  v.valid = true; v.value = 11620; v.out = true;
+  ChannelEntry& i = g_ch.e[1];
+  i.id = "ina1.i"; i.type = 'i'; i.src = 33; i.decimals = 3; i.shuntUohm = 10000; i.prio = true;
+  i.hasHi = true; i.hi = 8000; i.onMa = 1000; i.offMa = 600;
+  std::strcpy(i.name, "Трюмная помпа");
+  i.valid = true; i.value = 0;
+  ChannelEntry& w = g_ch.e[2];
+  w.id = "w1"; w.type = 'w'; w.src = 81; w.prio = true;
+  std::strcpy(w.name, "Трюм");
+  w.words.n = 2; std::strcpy(w.words.t[0], "Сухо"); std::strcpy(w.words.t[1], "Вода!");
+  w.valid = true; w.value = 0;
+}
+void sensorsV2(SensorSnapshot& o) { o.hasVoltage = true; o.voltageMv = 11620; }
+void limitsV2(LimitsSnapshot& o) { o.hasVolt = true; o.vLowMv = 11800; o.vHighMv = 15000; }
+void attachV2(Rig& r) {
+  r.cli = SyncClient();
+  Deps dd;
+  dd.kv = &r.kv; dd.creds = &r.creds; dd.http = &r.srv; dd.log = &r.src; dd.random = rnd; dd.event = onEvent;
+  dd.deviceId = "YM-A1B2C3D4E5F6"; dd.fw = "3.6.0"; dd.channels = channelsFake;
+  dd.sensors = sensorsV2; dd.limits = limitsV2;
+  CHECK(r.cli.begin(dd));
+}
+bool has(const std::string& b, const char* what) { return b.find(what) != std::string::npos; }
+}  // namespace
+
+TEST(sync_channels_v2_after_ch_v_2_no_sensors_no_limits_with_lh_d111) {
+  exampleV2();
+  Rig r;
+  r.srv.chans = r.srv.chV2 = true;
+  attachV2(r);
+  r.run(62);
+  auto hb = hbBodies(r.srv);
+  // First heartbeat as 3.5.11 (the board does not know the server yet); the answer has ch_rev and ch_v 2: the next
+  // one at once in v2.
+  CHECK_EQ(hb.size(), 2u);
+  CHECK(has(hb[0], "\"sensors\":") && has(hb[0], "\"limits\":") && !hasChd(hb[0]) && !has(hb[0], "\"lh\":"));
+  CHECK(!has(hb[1], "\"sensors\":") && !has(hb[1], "\"limits\":"));
+  CHECK(has(hb[1], ",\"lh\":1207,\"chd\":{\"v\":2,\"r\":\"38c4\",\"c\":[{\"id\":\"ina1.v\""));
+  CHECK(has(hb[1], ",\"chv\":{\"r\":\"38c4\",\"v\":[11.62,0.000,\"dry\"],\"o\":1}"));
+  CHECK(r.srv.chRev == "38c4");
+  CHECK_EQ(r.cli.channelsVersion(), 2);
+  CHECK_EQ(r.cli.status(r.now).channelsV, 2);
+  // Values only afterwards, still without sensors / limits; lh follows the log.
+  g_ch.lh = 1300;
+  g_ch.e[0].out = false;
+  g_ch.e[2].value = 1000;
+  g_ch.e[2].out = true;
+  r.run(300);
+  hb = hbBodies(r.srv);
+  CHECK_EQ(hb.size(), 3u);
+  CHECK(!hasChd(hb[2]) && !has(hb[2], "\"sensors\":") && !has(hb[2], "\"limits\":"));
+  CHECK(has(hb[2], ",\"lh\":1300,\"chv\":{\"r\":\"38c4\",\"v\":[11.62,0.000,\"wet\"],\"o\":4}"));
+  // Page saved (a word changed): the description at once; limitsChanged does not bring "limits" back.
+  std::strcpy(g_ch.e[0].words.t[2], "Хорошо");
+  r.cli.limitsChanged();
+  CHECK_EQ(r.run(1), 1u);
+  hb = hbBodies(r.srv);
+  CHECK(hasChd(hb.back()) && has(hb.back(), "\"Хорошо\"") && !has(hb.back(), "\"limits\":"));
+  CHECK(r.srv.chRev != "38c4");
+}
+
+TEST(sync_channels_v2_server_without_ch_v_gets_v1_and_limits_again_d111) {
+  exampleV2();
+  Rig r;
+  r.srv.chans = r.srv.chV2 = true;
+  attachV2(r);
+  r.run(62 + 300);
+  // The server drops v2 (answers ch_rev only, D108): the next heartbeat is v1 at once, with sensors and limits
+  // ("limits" as the first after start), no lh, no "o".
+  r.srv.chV2 = false;
+  size_t n = hbBodies(r.srv).size();
+  r.run(310);
+  auto hb = hbBodies(r.srv);
+  CHECK_EQ(hb.size(), n + 2);
+  CHECK(has(hb[n], "\"lh\":"));  // sent in v2 before the answer told
+  const std::string& b = hb[n + 1];
+  CHECK(has(b, "\"sensors\":") && has(b, "\"limits\":") && !has(b, "\"lh\":"));
+  CHECK(has(b, ",\"chd\":{\"v\":1,\"r\":\"0d80\",\"c\":[{\"id\":\"ina1.v\",\"t\":\"v\",\"src\":17,\"lo\":11.8,\"hi\":15,"));
+  CHECK(has(b, ",\"chv\":{\"r\":\"0d80\",\"v\":[11.62,0.000,\"dry\"]}"));
+  CHECK_EQ(r.cli.channelsVersion(), 1);
+  // And back to v2: chd v2 at once, without sensors / limits.
+  r.srv.chV2 = true;
+  n = hbBodies(r.srv).size();
+  r.run(300);
+  hb = hbBodies(r.srv);
+  CHECK_EQ(hb.size(), n + 2);
+  CHECK(has(hb[n + 1], "\"chd\":{\"v\":2,\"r\":\"38c4\"") && !has(hb[n + 1], "\"sensors\":"));
+  // A server without channels at all: the 3.5.11 heartbeat.
+  r.srv.chans = false;
+  r.run(2 * 300);
+  hb = hbBodies(r.srv);
+  CHECK(!hasChd(hb.back()) && !hasChv(hb.back()) && !has(hb.back(), "\"lh\":") && has(hb.back(), "\"sensors\":"));
+  CHECK_EQ(r.cli.channelsVersion(), 0);
 }

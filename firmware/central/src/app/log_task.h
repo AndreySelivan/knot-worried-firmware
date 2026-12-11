@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include <vector>
 
+#include "../core/channels.h"
 #include "../core/daily_summary.h"
 #include "../core/event_log.h"
 #include "../core/log_query.h"
@@ -42,6 +43,11 @@ PageStats pageStats();
 // (a flash write can hold it for a second or more).
 bool writeHealth(uint32_t& writeErrors);
 bool clearLog();               // new epoch; first record LOG_CLEARED
+// Channels v2 (D111): out of norm by source as the ALARM_* edges of this boot say, and the seq of the newest stored
+// record ("lh", 0 = log empty), read in one moment ("chv.o" reflects exactly the edges with seq <= lh).
+void edgeState(ysens::EdgeSet& out, uint32_t& lh);
+// When the log last stored a record from any task (esp_timer ms; 0 = none in this boot), for the life sign (G2).
+uint64_t lastAppendMs();
 // Server sync (t_sync): packed 32-byte records with seq > afterSeq, oldest first; returns the count.
 size_t readPacked(uint32_t afterSeq, size_t max, uint8_t* out, uint32_t& firstSeq, uint32_t& lastSeq);
 bool markSent(uint32_t seq);   // the server confirmed everything up to seq

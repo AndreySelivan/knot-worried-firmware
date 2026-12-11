@@ -229,4 +229,23 @@ class Confirmer {
   bool staSeen_ = false;
 };
 
+// Why a new firmware was not confirmed, for the page only (D110). The server keeps getting the codes RB_* above;
+// these texts are not sent. Conditions still missing (bits 0-3 and 7 as in the self-test mask, then network and
+// the first heartbeat after an update from the server):
+enum PendingBit : uint32_t {
+  PB_NVS = 1u << 0,
+  PB_NVS_SEC = 1u << 1,
+  PB_LOG = 1u << 2,
+  PB_TASKS = 1u << 3,
+  PB_FORCED = 1u << 7,
+  PB_NETWORK = 1u << 8,
+  PB_HEARTBEAT = 1u << 9,
+};
+// How the run of the unconfirmed firmware ended, from the reset reason seen by the firmware that started next.
+enum class RunEnd : uint8_t { Unknown, PowerLost, Brownout, Crash, Watchdog, Restart, ResetButton, Usb };
+std::string pendingText(uint32_t mask);  // "Wi-Fi (station or access point), first heartbeat accepted"; "" if 0
+// reason: RB_*; checked: the firmware stored its conditions at least once (its first self-test at 10 s);
+// restartWhy: the reason of a restart asked by the firmware itself (Restart), may be empty.
+std::string rollbackNote(int32_t reason, RunEnd end, bool checked, uint32_t pendingMask, const char* restartWhy);
+
 }  // namespace yota
