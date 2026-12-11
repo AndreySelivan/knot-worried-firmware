@@ -82,6 +82,8 @@ bool EventLog::begin(const LogConfig& cfg) {
   }
 
   uint32_t last = scanLastValidSeq();
+  maxStored_ = last;
+  unsentValid_ = false;
   seq_ = last + 1;
   if (seqResv_ > seq_) seq_ = seqResv_;  // numbers below seqResv_ may have been handed out
   if (seq_ == 0) seq_ = 1;
@@ -127,21 +129,54 @@ void EventLog::startSegment() {
 
 uint32_t EventLog::unsentIn(const Seg& s) {
   if (s.foreign || !s.created) return 0;
+  // Readable seqs grow within a segment (records are only appended, with higher seqs): from the end back to the first
+  // readable record at or below the cursor, so only the unsent part is read.
   constexpr uint32_t kChunk = 32;
   uint8_t buf[kChunk * kRecordSize];
   uint32_t n = 0;
-  for (uint32_t i = 0; i < s.written; i += kChunk) {
-    uint32_t want = s.written - i < kChunk ? s.written - i : kChunk;
-    size_t got = st_.read(s.idx, kHeaderSize + (size_t)i * kRecordSize, buf, want * kRecordSize);
-    for (uint32_t j = 0; j < got / kRecordSize; ++j) {
+  for (uint32_t end = s.written; end > 0;) {
+    uint32_t want = end < kChunk ? end : kChunk;
+    uint32_t i = end - want;
+    size_t got = st_.read(s.idx, kHeaderSize + (size_t)i * kRecordSize, buf, want * kRecordSize) / kRecordSize;
+    for (size_t j = got; j-- > 0;) {
       LogRecord r;
-      if (unpackRecord(buf + j * kRecordSize, r) == Unpack::Ok && r.seq > sentSeq_) ++n;
+      if (unpackRecord(buf + j * kRecordSize, r) != Unpack::Ok) continue;
+      if (r.seq <= sentSeq_) return n;
+      ++n;
     }
+    end = i;
   }
   return n;
 }
 
+#ifdef YM_HOST_TEST
+// The count of firmware up to 3.6.1, unchanged: every readable record of the segment at the cursor is read.
+uint32_t EventLog::unsentRecountOld() {
+  uint32_t unsent = 0;
+  for (const auto& p : pending_) unsent += getU32(p.bytes + 4) > sentSeq_ ? 1 : 0;
+  for (size_t k = segs_.size(); k-- > 0;) {
+    const Seg& g = segs_[k];
+    if (g.foreign) continue;
+    if (g.firstSeq > sentSeq_) { unsent += g.written; continue; }
+    if (!g.created) break;
+    constexpr uint32_t kChunk = 32;
+    uint8_t buf[kChunk * kRecordSize];
+    for (uint32_t i = 0; i < g.written; i += kChunk) {
+      uint32_t want = g.written - i < kChunk ? g.written - i : kChunk;
+      size_t got = st_.read(g.idx, kHeaderSize + (size_t)i * kRecordSize, buf, want * kRecordSize);
+      for (uint32_t j = 0; j < got / kRecordSize; ++j) {
+        LogRecord r;
+        if (unpackRecord(buf + j * kRecordSize, r) == Unpack::Ok && r.seq > sentSeq_) ++unsent;
+      }
+    }
+    break;
+  }
+  return unsent;
+}
+#endif
+
 uint32_t EventLog::evictOldest() {
+  unsentValid_ = false;
   Seg s = segs_.front();
   uint32_t lost = unsentIn(s);
   if (s.created) st_.remove(s.idx);
@@ -175,6 +210,7 @@ void EventLog::pushRecord(const LogEventInput& ev, const Stamp& when) {
   packRecord(r, p.bytes);
   pending_.push_back(p);
   segs_.back().count++;
+  if (unsentValid_) ++unsentCache_;  // r.seq > sentSeq_ always: markSent never goes past a seq not handed out
 }
 
 uint32_t EventLog::append(const LogEventInput& ev, const Stamp& when) {
@@ -227,7 +263,10 @@ bool EventLog::flush() {
       }
       if (wrote) {
         s->written += (uint32_t)(j - i);
+        uint32_t lastSeq = getU32(buf.data() + buf.size() - kRecordSize + 4);
+        if (lastSeq > maxStored_) maxStored_ = lastSeq;
       } else {
+        unsentValid_ = false;
         // Unknown state on storage: lose this batch, never append to this segment again.
         // A partly created file still counts, so the ring can remove it.
         s->closed = true;
@@ -237,6 +276,7 @@ bool EventLog::flush() {
         ok = false;
       }
     }
+    if (!s) unsentValid_ = false;
     i = j;
   }
   pending_.clear();
@@ -255,6 +295,7 @@ bool EventLog::markSent(uint32_t seq) {
   if (seq >= seq_) return false;  // not handed out yet
   if (!kv_.setU32(kNs, "sent_seq", seq)) return false;
   sentSeq_ = seq;
+  unsentValid_ = false;  // recounted only if a backlog is left (sentSeq_ < maxStored_)
   return true;
 }
 
@@ -270,6 +311,8 @@ bool EventLog::clear() {
     if (s.created) st_.remove(s.idx);
   segs_.clear();
   pending_.clear();
+  maxStored_ = 0;
+  unsentValid_ = false;
   append(LogEventInput::make(EV_LOG_CLEARED).count(e), stampOf(cfg_));
   return flush();
 }
@@ -369,6 +412,11 @@ LogStats EventLog::stats() {
   s.sentSeq = sentSeq_;
   s.pending = (uint32_t)pending_.size();
   s.logPct = pct_;
+  s.unsent = unsent();
+  return s;
+}
+
+uint32_t EventLog::recountUnsent() {
   uint32_t unsent = 0;
   for (const auto& p : pending_) unsent += getU32(p.bytes + 4) > sentSeq_ ? 1 : 0;
   for (size_t k = segs_.size(); k-- > 0;) {
@@ -378,8 +426,28 @@ LogStats EventLog::stats() {
     unsent += unsentIn(g);
     break;
   }
-  s.unsent = unsent;
-  return s;
+  return unsent;
+}
+
+uint32_t EventLog::unsent() {
+  if (sentSeq_ >= maxStored_) {
+    // Nothing readable on storage is above the cursor, so the segment at the cursor adds nothing: the count of
+    // recountUnsent() without reading it (records of segments newer than the cursor are counted as written).
+    uint32_t n = 0;
+    for (const auto& p : pending_) n += getU32(p.bytes + 4) > sentSeq_ ? 1 : 0;
+    for (size_t k = segs_.size(); k-- > 0;) {
+      const Seg& g = segs_[k];
+      if (g.foreign) continue;
+      if (g.firstSeq <= sentSeq_) break;
+      n += g.written;
+    }
+    return n;
+  }
+  if (!unsentValid_) {
+    unsentCache_ = recountUnsent();
+    unsentValid_ = true;
+  }
+  return unsentCache_;
 }
 
 }  // namespace ylog

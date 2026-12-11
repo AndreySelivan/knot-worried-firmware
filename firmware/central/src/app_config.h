@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 #ifndef YM_FW_VERSION  // test builds override it (build.sh YM_VERSION=...)
-#define YM_FW_VERSION "3.6.0"
+#define YM_FW_VERSION "3.6.2"
 #endif
 
 // Prototype builds (-DYM_PROTOTYPE=1) add debug serial commands and the simulation (page tab,
@@ -69,6 +69,12 @@ constexpr uint32_t kCpuMhz = 80;
 // Self-test and OTA confirmation (FIRMWARE_ARCHITECTURE.md sections 13-14).
 constexpr uint32_t kSelfTestAtMs = 10000;
 constexpr uint32_t kOtaRollbackAtMs = 120000; // a new image that has not passed by then is rolled back
+
+// t_sync supervision (D114, core/sync_watch.h); a prototype build may shorten it: YM_EXTRA="-DYM_SYNC_STALL_MS=120000".
+#ifndef YM_SYNC_STALL_MS
+#define YM_SYNC_STALL_MS (15ULL * 60 * 1000)
+#endif
+constexpr uint64_t kSyncStallMs = YM_SYNC_STALL_MS;
 
 // Supervisor.
 constexpr uint32_t kTaskReportFirstMs = 3000;

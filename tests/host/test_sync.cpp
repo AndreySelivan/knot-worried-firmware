@@ -9,6 +9,7 @@
 #include "core/cred_store.h"
 #include "core/event_log.h"
 #include "core/sync_client.h"
+#include "core/sync_watch.h"
 #include "mem_kv_store.h"
 #include "mem_seg_store.h"
 #include "test.h"
@@ -1649,4 +1650,174 @@ TEST(sync_channels_v2_server_without_ch_v_gets_v1_and_limits_again_d111) {
   hb = hbBodies(r.srv);
   CHECK(!hasChd(hb.back()) && !hasChv(hb.back()) && !has(hb.back(), "\"lh\":") && has(hb.back(), "\"sensors\":"));
   CHECK_EQ(r.cli.channelsVersion(), 0);
+}
+
+// D114: the device key is made only when there is none; a key that cannot be read or is damaged is never replaced,
+// and the client then sends nothing in this run.
+namespace {
+struct KeyRig {
+  MemKvStore kv, secKv;
+  MemSegStore seg{64 * 1024 * 4};
+  ycred::CredStore creds{secKv};
+  EventLog log{seg, kv};
+  EventLogSource src{log};
+  FakeServer srv;
+  SyncClient cli;
+  bool start() {
+    ylog::LogConfig c;
+    c.deviceId = 1;
+    c.bootId = 1;
+    c.random32 = rnd32;
+    c.clock = stampNow;
+    log.begin(c);
+    Deps d;
+    d.kv = &kv;
+    d.creds = &creds;
+    d.http = &srv;
+    d.log = &src;
+    d.random = rnd;
+    d.event = onEvent;
+    d.deviceId = "YM-A1B2C3D4E5F6";
+    d.fw = "3.6.2";
+    return cli.begin(d);
+  }
+  std::vector<uint8_t> token() {
+    auto it = secKv.items.find("ym-cred/srv_token");
+    return it == secKv.items.end() ? std::vector<uint8_t>() : it->second.bytes;
+  }
+};
+const char* kKey64 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";  // test value  gitleaks:allow
+}  // namespace
+
+TEST(sync_key_only_made_when_absent) {
+  {  // first start: no key, secrets writable -> made and saved
+    KeyRig r;
+    r.creds.begin();
+    CHECK(r.start());
+    CHECK(r.cli.keyState() == SyncClient::KeyState::Created);
+    CHECK_EQ(r.token().size(), kKeyHexLen + 1);
+  }
+  {  // a key from before: kept as it is
+    KeyRig r;
+    r.creds.begin();
+    CHECK(r.creds.set(ycred::CRED_SERVER_TOKEN, kKey64));
+    CHECK(r.start());
+    CHECK(r.cli.keyState() == SyncClient::KeyState::Ok);
+    char k[80];
+    CHECK(r.creds.get(ycred::CRED_SERVER_TOKEN, k, sizeof(k)) && !strcmp(k, kKey64));
+  }
+}
+
+TEST(sync_key_never_replaced_when_unreadable_or_damaged) {
+  {  // the secrets store cannot be read (nvs_sec unusable)
+    KeyRig r;
+    r.creds.begin();
+    CHECK(r.creds.set(ycred::CRED_SERVER_TOKEN, kKey64));
+    std::vector<uint8_t> before = r.token();
+    r.secKv.failGets = true;
+    CHECK(!r.start());
+    CHECK(r.cli.keyState() == SyncClient::KeyState::Unreadable);
+    r.secKv.failGets = false;
+    CHECK(r.token() == before);  // not overwritten
+    CHECK(r.srv.paths.empty());
+  }
+  {  // secrets written by a newer firmware: not read, not replaced, nothing written
+    KeyRig r;
+    r.secKv.setU16("ym-cred", "schema", ycred::kCurrentSchema + 1);
+    r.secKv.setStr("ym-cred", "srv_token", kKey64);
+    int writes = (int)r.secKv.writes.size();
+    CHECK(r.creds.begin() == ycred::State::Newer);
+    CHECK(!r.start());
+    CHECK(r.cli.keyState() == SyncClient::KeyState::Unreadable);
+    CHECK_EQ((int)r.secKv.writes.size(), writes);
+  }
+  {  // newer schema and no key at all: still nothing is made
+    KeyRig r;
+    r.secKv.setU16("ym-cred", "schema", ycred::kCurrentSchema + 1);
+    r.creds.begin();
+    CHECK(!r.start());
+    CHECK(r.token().empty());
+  }
+  {  // a damaged key (not 64 hex digits) stays: replacing it would also lose the binding
+    KeyRig r;
+    r.creds.begin();
+    CHECK(r.creds.set(ycred::CRED_SERVER_TOKEN, "not-a-key"));
+    CHECK(!r.start());
+    CHECK(r.cli.keyState() == SyncClient::KeyState::Malformed);
+    char k[80];
+    CHECK(r.creds.get(ycred::CRED_SERVER_TOKEN, k, sizeof(k)) && !strcmp(k, "not-a-key"));
+  }
+  {  // no key, but it cannot be saved: not used (would change at every start)
+    KeyRig r;
+    r.creds.begin();
+    r.secKv.failSetsAfter = 0;
+    CHECK(!r.start());
+    CHECK(r.cli.keyState() == SyncClient::KeyState::NotSaved);
+  }
+}
+
+// D114: a board without Wi-Fi, without internet, with sync off, without a server or without a usable key is idle,
+// not stuck: t_sync (app/cloud.cpp taskFn) marks at the top of every pass, and every pass in these states is short.
+// Model of the loop on the real SyncClient: each pass = mark, 1 s pause, then the work of the state; a pass that
+// sends a request costs a pessimistic 60 s (3 x 20 s HTTPS timeouts). The supervisor checks at the end of each
+// pass, when the gap since the mark is longest. 6 hours per state: no restart.
+namespace {
+size_t superviseSync(Rig& r, uint32_t hours, bool syncOn, bool ready, LinkInput in, uint64_t* longestGap) {
+  size_t restarts = 0;
+  uint64_t mark = 0;
+  *longestGap = 0;
+  uint64_t end = r.now + (uint64_t)hours * 3600 * 1000;
+  while (r.now < end) {
+    mark = r.now;  // markAlive()
+    r.now += 1000;  // vTaskDelay(1000)
+    if (ready && syncOn) {
+      in.utc = 1700000000u + (uint32_t)(r.now / 1000);
+      if (r.cli.tick(r.now, in) != Op::None) r.now += 60000;
+    }
+    *longestGap = std::max(*longestGap, r.now - mark);
+    if (yhealth::syncStalled(r.now, mark, false)) ++restarts;
+  }
+  return restarts;
+}
+}  // namespace
+
+TEST(sync_watch_idle_states_are_not_a_stall) {
+  uint64_t gap = 0;
+  {  // no Wi-Fi at all
+    Rig r;
+    LinkInput in = r.good();
+    in.staConnected = false;
+    in.internet = false;
+    in.rssi = 0;
+    CHECK_EQ(superviseSync(r, 6, true, true, in, &gap), (size_t)0);
+    CHECK(gap <= 61000);
+  }
+  {  // Wi-Fi without internet (DNS fails)
+    Rig r;
+    LinkInput in = r.good();
+    in.internet = false;
+    CHECK_EQ(superviseSync(r, 6, true, true, in, &gap), (size_t)0);
+  }
+  {  // sync switched off on the Cloud screen: no requests, the loop only marks
+    Rig r;
+    size_t before = r.srv.paths.size();
+    CHECK_EQ(superviseSync(r, 6, false, true, r.good(), &gap), (size_t)0);
+    CHECK_EQ(r.srv.paths.size(), before);
+    CHECK_EQ(gap, (uint64_t)1000);
+  }
+  {  // server unreachable (no connection), then answering 503: retries with back-off, every pass short
+    Rig r;
+    r.srv.down = -1;
+    CHECK_EQ(superviseSync(r, 6, true, true, r.good(), &gap), (size_t)0);
+    CHECK(r.srv.paths.size() > 0);
+    CHECK(gap <= 61000);
+    r.srv.down = 503;
+    CHECK_EQ(superviseSync(r, 6, true, true, r.good(), &gap), (size_t)0);
+  }
+  {  // no usable key (client not ready): the loop only marks
+    Rig r;
+    CHECK_EQ(superviseSync(r, 6, true, false, r.good(), &gap), (size_t)0);
+  }
+  // And a real stall is still caught: one pass that never ends.
+  CHECK(yhealth::syncStalled(1000 + yhealth::kSyncStallMs, 1000, false));
 }

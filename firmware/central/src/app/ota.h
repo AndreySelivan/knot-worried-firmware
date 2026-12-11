@@ -17,6 +17,7 @@ void attachServer(const char* baseUrl);
 void onHeartbeat(const std::string& body);
 std::string heartbeatOta();
 void netTick();
+bool pageUploadActive();  // a firmware file from the page is being written (the t_sync supervision waits, D114)
 // Prototype serial: dltest <https-url> [delay_ms] (paced download measurement, nothing written).
 bool handleCommand(const String& line, Print& out);
 // Supervisor, every second after 10 s: self-test result (required checks and network) for a new image waiting

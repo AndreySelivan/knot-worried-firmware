@@ -8,8 +8,13 @@
 # Output: build/release-VERSION/yacht-monitor-VERSION.ymfw, checked with tools/verify_ymfw.py; prints the size and
 # sha256 the server announces in "update". Then build/release-VERSION/yacht-monitor-VERSION.factory.bin from the same
 # build (tools/make_factory.py: bootloader, partitions, boot_app0, application; write from 0x0, docs/DIY.md), with
-# the application checked against the image inside the signed file.
+# the application checked against the image inside the signed file. Last, the ELF and map of the build as
+# build/release-VERSION/yacht-monitor-VERSION.elf / .map (the ELF checked against the image).
 set -euo pipefail
+# tools/release.sh may hand the key passphrase in YM_SIGN_PASSPHRASE: only the signing process gets it, not
+# verify_ymfw.py, make_factory.py or anything else started here.
+SIGN_PASS="${YM_SIGN_PASSPHRASE-}"
+unset YM_SIGN_PASSPHRASE
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VER="${1:-}"
 KEY_ID="${2:-0}"
@@ -32,7 +37,13 @@ OUT="$OUT_DIR/yacht-monitor-$VER.ymfw"
 mkdir -p "$OUT_DIR"
 
 echo "Signing $VER with $KEY, key slot $KEY_ID"
-python3 "$ROOT/tools/sign_firmware.py" --key "$KEY" --key-id "$KEY_ID" --version "$VER" "$BIN" -o "$OUT"
+if [[ -n "$SIGN_PASS" ]]; then
+  YM_SIGN_PASSPHRASE="$SIGN_PASS" python3 "$ROOT/tools/sign_firmware.py" --key "$KEY" --key-id "$KEY_ID" --version "$VER" "$BIN" -o "$OUT" ||
+    { unset SIGN_PASS; die "signing failed"; }
+else
+  python3 "$ROOT/tools/sign_firmware.py" --key "$KEY" --key-id "$KEY_ID" --version "$VER" "$BIN" -o "$OUT"
+fi
+unset SIGN_PASS
 KEYS=("--keys" "$ROOT/firmware/central/src/app/ota_keys.h")
 if [[ "$KEY_ID" == 1 ]]; then  # slot 1 holds the release key only in 3.4.0: check against that key table
   KT="$(mktemp)"
@@ -47,3 +58,21 @@ fi
 echo "Done: $OUT"
 python3 "$ROOT/tools/make_factory.py" "$VER" --build "$(dirname "$BIN")" --ymfw "$OUT" ||
   die "factory image not made (the signed file is fine)"
+# ELF and map of this exact image, to decode backtraces and core dumps from boards on this version (a later build
+# overwrites build/central). The image keeps the SHA-256 of its ELF in the app descriptor: checked before copying.
+ELF="$(dirname "$BIN")/central.ino.elf"
+MAP="$(dirname "$BIN")/central.ino.map"
+[[ -f "$ELF" && -f "$MAP" ]] || die "no ELF/map next to ${BIN#$ROOT/} (the signed file is fine)"
+python3 -I - "$BIN" "$ELF" <<'PY' || die "the ELF is not the one of the signed image (the signed file is fine)"
+import hashlib, sys
+img, elf = (open(p, 'rb').read() for p in sys.argv[1:3])
+desc = img[32:]  # 24-byte image header + 8-byte segment header, then esp_app_desc_t
+ok = int.from_bytes(desc[:4], 'little') == 0xABCD5432 and desc[144:176] == hashlib.sha256(elf).digest()
+sys.exit(0 if ok else 1)
+PY
+for ext in elf map; do
+  [[ ! -e "$OUT_DIR/yacht-monitor-$VER.$ext" ]] || die "$OUT_DIR/yacht-monitor-$VER.$ext exists; it is not overwritten"
+done
+cp -p "$ELF" "$OUT_DIR/yacht-monitor-$VER.elf"
+cp -p "$MAP" "$OUT_DIR/yacht-monitor-$VER.map"
+echo "Kept for decoding: ${OUT_DIR#$ROOT/}/yacht-monitor-$VER.elf and .map (ELF sha256 matches the image)"

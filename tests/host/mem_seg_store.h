@@ -12,7 +12,7 @@ class MemSegStore : public ylog::SegmentStore {
   std::map<uint32_t, std::vector<uint8_t>> files;
   int tearNextWriteAt = -1;  // >=0: next create/append stores only that many bytes and fails
   bool failNextWrite = false;
-  int creates = 0, appends = 0;
+  int creates = 0, appends = 0, reads = 0;
 
   bool list(std::vector<uint32_t>& out) override {
     out.clear();
@@ -31,6 +31,7 @@ class MemSegStore : public ylog::SegmentStore {
   }
   size_t size(uint32_t i) override { return files.count(i) ? files[i].size() : 0; }
   size_t read(uint32_t i, size_t off, uint8_t* buf, size_t n) override {
+    ++reads;
     if (!files.count(i)) return 0;
     auto& f = files[i];
     if (off >= f.size()) return 0;

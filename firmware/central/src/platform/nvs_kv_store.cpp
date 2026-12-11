@@ -59,12 +59,25 @@ bool alreadyStored(nvs_handle_t h, const char* key, Type t, const void* buf, siz
 
 bool NvsKvStore::begin() {
   esp_err_t e = nvs_flash_init_partition(label_);
+  initError_ = e;
   if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-    // Unusable layout (e.g. foreign data): erase and start clean.
-    nvs_flash_erase_partition(label_);
+    if (!eraseIfUnusable_) {  // secrets: the device key is never erased by the firmware alone (D72, D114)
+      unusable_ = true;
+      return false;
+    }
+    nvs_flash_erase_partition(label_);  // main settings: erase and start clean, as before 3.6.2 (now logged)
+    erased_ = true;
     e = nvs_flash_init_partition(label_);
   }
   return e == ESP_OK;
+}
+
+bool NvsKvStore::eraseUnusable() {
+  if (!unusable_) return false;
+  if (nvs_flash_erase_partition(label_) != ESP_OK || nvs_flash_init_partition(label_) != ESP_OK) return false;
+  unusable_ = false;
+  erased_ = true;
+  return true;
 }
 
 Result NvsKvStore::get(const char* ns, const char* key, Type t, void* buf, size_t* len) {

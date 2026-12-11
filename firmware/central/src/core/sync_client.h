@@ -240,6 +240,10 @@ class SyncClient {
   // Factory reset and unlink: the local link state in ym-cloud.
   static bool eraseBinding(ykv::KvStore& kv);
 
+  // The device key at begin() (D114): made only when there is none; a key that cannot be read is never replaced.
+  enum class KeyState : uint8_t { None, Ok, Created, Unreadable, Malformed, NotSaved };
+  KeyState keyState() const { return keyState_; }
+
  private:
   bool ensureKey();
   void saveClaim();
@@ -260,6 +264,7 @@ class SyncClient {
   Deps d_;
   char id_[kIdMaxLen + 1] = {};
   char key_[kKeyHexLen + 1] = {};
+  KeyState keyState_ = KeyState::None;
   bool registered_ = false;
   bool conflict_ = false;
   bool blocked_ = false;       // ym-cloud/blocked: kept over a restart (one event on entry, one on exit)

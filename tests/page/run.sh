@@ -11,7 +11,9 @@ import re,sys,collections
 s=open(sys.argv[1]+'/firmware/central/src/app/index_html.h').read()
 d=[i for i,n in collections.Counter(re.findall(r'\bid="([A-Za-z][\w-]*)"',s)).items() if n>1]
 print('ids: '+('repeated '+', '.join(d) if d else 'each once'))
-sys.exit(1 if d else 0)
+old=[t for t in ('voltage ADC','current ADC','e-mails you') if t in s]  # 3.6.1: old Status line and e-mail promise gone
+if old: print('old texts on the page: '+', '.join(old))
+sys.exit(1 if d or old else 0)
 PY
 then status=1; fi
 for t in "$ROOT"/tests/page/*_test.js; do

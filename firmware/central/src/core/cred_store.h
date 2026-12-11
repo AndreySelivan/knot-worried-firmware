@@ -34,6 +34,9 @@ class CredStore {
   // get() copies into the caller's buffer (wipe it after use);
   // returns false if absent, wrong id or too small (out is then empty).
   bool get(CredId id, char* out, size_t cap);
+  // Like get(), with the reason (D114): Ok; NotFound = no such secret; TooSmall; Error = the store cannot be read,
+  // a wrong id, or secrets of a newer firmware (not read, so never taken for "absent").
+  ykv::Result read(CredId id, char* out, size_t cap);
   bool set(CredId id, const char* value);
   bool isSet(CredId id);
   bool erase(CredId id);

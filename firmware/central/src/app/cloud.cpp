@@ -2,6 +2,7 @@
 
 #include <WiFi.h>
 #include <esp_random.h>
+#include <esp_timer.h>
 #include <freertos/semphr.h>
 
 #include <atomic>
@@ -25,13 +26,10 @@ namespace cloud {
 namespace {
 
 struct LogAdapter : ysync::LogSource {
-  uint32_t epoch() override { return log_task::pageStats().log.epoch; }
-  uint32_t sentSeq() override { return log_task::pageStats().log.sentSeq; }
-  uint32_t unsent() override { return log_task::pageStats().log.unsent; }
-  uint8_t usedPct() override {
-    ylog::LogStats s = log_task::pageStats().log;
-    return s.maxSegments ? (uint8_t)(s.segments * 100 / s.maxSegments) : 0;
-  }
+  uint32_t epoch() override { return log_task::syncInfo().epoch; }
+  uint32_t sentSeq() override { return log_task::syncInfo().sentSeq; }
+  uint32_t unsent() override { return log_task::syncInfo().unsent; }
+  uint8_t usedPct() override { return log_task::syncInfo().usedPct; }
   size_t read(uint32_t after, size_t max, uint8_t* out, uint32_t& first, uint32_t& last) override {
     return log_task::readPacked(after, max, out, first, last);
   }
@@ -51,6 +49,10 @@ String hostName;
 std::atomic<bool> hbAsked{false};      // "Check now" on the Update screen
 std::atomic<bool> limitsAsked{false};  // Sensors page saved (D105)
 std::atomic<uint32_t> hbOk{0};         // accepted heartbeats in this run (confirmation of a server update)
+std::atomic<uint64_t> aliveMs{0};      // t_sync life mark (D114)
+#if YM_PROTOTYPE
+std::atomic<bool> stallTest{false};    // prototype "syncstall": t_sync stops marking (supervisor check)
+#endif
 
 struct Lock {
   Lock() { xSemaphoreTake(mtx, portMAX_DELAY); }
@@ -173,6 +175,11 @@ bool begin(const char* deviceId) {
   d.onHeartbeat = ota::onHeartbeat;
   ota::attachServer(http.base());
   ready = client.begin(d);
+  using KS = ysync::SyncClient::KeyState;
+  KS ks = client.keyState();
+  if (ks == KS::Unreadable || ks == KS::Malformed || ks == KS::NotSaved)
+    Serial.printf("ERROR: device key %s: server sync off in this run; the key is not replaced (D114)\n",
+                  ks == KS::Unreadable ? "cannot be read (nvs_sec)" : ks == KS::Malformed ? "is damaged" : "could not be saved");
   syncOn = storage::settings().getNum(ysettings::Key::SyncOn) != 0;
   snap = client.status(0);
   Serial.printf("[cloud] server %s, device %s, sync %s\n", http.base(), snap.deviceId, syncOn ? "on" : "off");
@@ -184,7 +191,11 @@ void taskFn(void*) {
   uint32_t dnsAtMs = 0;
   bool internet = false, wasConnected = false;
   for (;;) {
+    markAlive();
     vTaskDelay(pdMS_TO_TICKS(1000));
+#if YM_PROTOTYPE
+    while (stallTest.load()) vTaskDelay(pdMS_TO_TICKS(1000));  // no marks: the supervisor must restart the central
+#endif
     if (!ready) continue;
     char email[96] = {};
     bool unlink = false;
@@ -254,6 +265,9 @@ ysync::Status status() {
   return snap;
 }
 
+uint64_t lastAliveMs() { return aliveMs.load(); }
+void markAlive() { aliveMs = (uint64_t)esp_timer_get_time() / 1000; }
+
 ClaimResult requestClaim(const char* email) {
   if (!ysync::validEmail(email)) return ClaimResult::Invalid;
   Lock l;
@@ -302,6 +316,11 @@ bool handleCommand(const String& line, Print& out) {
   if (line == "cloudunlink") {
     requestUnlink();
     out.println("[cloud] unlink queued");
+    return true;
+  }
+  if (line == "syncstall") {  // D114 check: t_sync stops marking; the supervisor restarts after cfg::kSyncStallMs
+    stallTest = true;
+    out.printf("[cloud] t_sync stalled on purpose; restart expected in %lu s\n", (unsigned long)(cfg::kSyncStallMs / 1000));
     return true;
   }
 #endif

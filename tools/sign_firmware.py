@@ -8,8 +8,10 @@ Usage:
 
 --key-id is the slot of ota_keys.h that holds the matching public key IN THE FIRMWARE THAT RECEIVES THE FILE
 (docs/KEYS.md). The private key (EC P-256, PEM) is read only from the path given; it is never printed or copied.
-A passphrase-protected key asks for the passphrase on the terminal (getpass); it goes to openssl through a pipe
-(-passin fd:N), never through arguments, the environment or files. Keep keys outside the repository.
+A passphrase-protected key asks for the passphrase on the terminal (getpass), unless tools/release.sh handed it in
+the environment variable YM_SIGN_PASSPHRASE of this process (from the macOS Keychain or a hidden prompt): it is
+removed from the environment at start, so openssl and other children never see it. It goes to openssl through a pipe
+(-passin fd:N), never through arguments or files. Keep keys outside the repository.
 Signing uses the `openssl` command line tool (stdlib only otherwise).
 Output file: 160-byte manifest (96 signed bytes + ECDSA r||s) followed by the image.
 """
@@ -93,7 +95,17 @@ def public_key_xy(key):
     return point[1:]
 
 
+def take_env_passphrase():
+    """YM_SIGN_PASSPHRASE from tools/release.sh: taken once and removed from the environment (os.environ.pop
+    also unsets it for the processes started later)."""
+    global _passphrase
+    v = os.environ.pop("YM_SIGN_PASSPHRASE", None)
+    if v:
+        _passphrase = bytearray(v.encode())
+
+
 def main():
+    take_env_passphrase()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--key", required=True, type=Path, help="EC P-256 private key (PEM), outside the repository")
     ap.add_argument("--public-key", action="store_true", help="print the public key for ota_keys.h and exit")

@@ -16,10 +16,12 @@ class MemKvStore : public ykv::KvStore {
   std::map<std::string, Item> items;   // "ns/key"
   std::map<std::string, int> writes;   // successful set() per "ns/key"
   int failSetsAfter = -1;              // >=0: that many sets succeed, then all fail
+  bool failGets = false;               // every get() fails with Error (a store that cannot be read)
 
   static std::string k(const char* ns, const char* key) { return std::string(ns) + "/" + key; }
 
   ykv::Result get(const char* ns, const char* key, ykv::Type t, void* buf, size_t* len) override {
+    if (failGets) return ykv::Result::Error;
     auto it = items.find(k(ns, key));
     if (it == items.end()) return ykv::Result::NotFound;
     if (it->second.type != t) return ykv::Result::TypeMismatch;

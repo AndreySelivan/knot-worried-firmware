@@ -55,6 +55,8 @@ enum EventType : uint8_t {
   EV_WATCHDOG_RESET = 54,  // work class; value = esp_reset_reason, source = task number (D97)
   EV_SERVER_BLOCKED = 55,    // work class; 403 "Not available": device or e-mail refused; value = 403 (D102)
   EV_SERVER_UNBLOCKED = 56,  // work class; first other HTTP answer after BLOCKED; value = its status (D102)
+  EV_STORAGE_FAULT = 57,     // work class; an NVS partition could not be used as it was (D114); storageFault layout
+  EV_CRASH_DUMP = 58,        // work class; core dump found at start (D114); crashDump layout, source = task number
   EV_LOG_DROPPED = 250,
 };
 
@@ -121,6 +123,19 @@ constexpr uint8_t LF_REFERENCE = 0x20;  // VALUE: first record of a channel; ALA
 constexpr uint8_t LF_ENDED = 0x40;  // ALARM_CLEARED: the channel is no longer evaluated (not "back to normal")
 constexpr uint8_t LF_HIGH = 0x80;   // ALARM_RAISED: above the upper bound
 
+// STORAGE_FAULT: source = partition, data[4] = what was done (D114).
+constexpr uint32_t SRC_PART_NVS = 1, SRC_PART_NVS_SEC = 2;
+constexpr uint8_t STORAGE_KEPT = 0;           // left as it was, unusable (secrets: never erased by the firmware alone)
+constexpr uint8_t STORAGE_ERASED = 1;         // erased and started empty (main settings, as before 3.6.2)
+constexpr uint8_t STORAGE_ERASED_BY_RESET = 2;  // erased by a factory reset the owner asked for
+
+// CRASH_DUMP bits (data[5]).
+constexpr uint8_t CRASH_OTHER_FIRMWARE = 0x01;  // the dump was written by another build (ELF SHA-256 differs)
+constexpr uint8_t CRASH_BT_CORRUPTED = 0x02;    // the backtrace in the dump is damaged
+constexpr uint8_t CRASH_UNREADABLE = 0x04;      // a dump was there but could not be read (no PC, cause, task)
+// WATCHDOG_RESET value 3 (ESP_RST_SW, D114): restarted by the supervisor because t_sync made no progress.
+constexpr int32_t WDT_SOFT_SYNC = 3;
+
 // SETTINGS_CHANGED group ids.
 enum SettingsGroup : int32_t { SG_WIFI = 1, SG_SERVER = 2, SG_AP = 3, SG_SENSORS = 4, SG_LOG = 5 };
 
@@ -157,6 +172,10 @@ struct LogEventInput {
   LogEventInput& pumpOff(uint32_t durationS, uint16_t peakCa) {
     putU32(data, durationS); putU16(data + 4, peakCa); return *this;
   }
+  // STORAGE_FAULT layout (D114): i32 esp_err of the partition init, u8 action (STORAGE_KEPT ...).
+  LogEventInput& storageFault(int32_t err, uint8_t action) { putU32(data, (uint32_t)err); data[4] = action; return *this; }
+  // CRASH_DUMP layout (D114): u32 PC of the exception, u8 exception cause, u8 CRASH_* bits.
+  LogEventInput& crashDump(uint32_t pc, uint8_t cause, uint8_t bits) { putU32(data, pc); data[4] = cause; data[5] = bits; return *this; }
   LogEventInput& flag(uint8_t f) { flags |= f; return *this; }
   int32_t valueI32() const { return (int32_t)getU32(data); }
 };

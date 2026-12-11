@@ -92,7 +92,10 @@ size_t LittleFsSegStore::read(uint32_t i, size_t off, uint8_t* buf, size_t n) {
     readIdx_ = i;
   }
   if (!readFile_.seek(off)) return 0;
-  return readFile_.read(buf, n);
+  size_t got = readFile_.read(buf, n);
+  ++reads_;
+  readBytes_ += (uint32_t)got;
+  return got;
 }
 
 bool LittleFsSegStore::remove(uint32_t i) {

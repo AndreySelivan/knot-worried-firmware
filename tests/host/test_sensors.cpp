@@ -1003,7 +1003,7 @@ TEST(event_types_json_classes_match_firmware) {
     ++n;
   }
   CHECK(seenUnstable);
-  CHECK_EQ(n, (size_t)48);  // + WATCHDOG_RESET (3.5.2), SERVER_BLOCKED / UNBLOCKED (3.5.8)
+  CHECK_EQ(n, (size_t)50);  // + WATCHDOG_RESET (3.5.2), SERVER_BLOCKED / UNBLOCKED (3.5.8), STORAGE_FAULT, CRASH_DUMP (3.6.2)
 }
 
 // ---------- daily summary ----------

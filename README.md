@@ -4,7 +4,7 @@ Firmware for the **Knot Worried monitor**: a small do-it-yourself box for a boat
 water, battery voltage, temperature and humidity, keeps a log of what happened, and sends it to your account on
 <https://boat.selivanoff.com> when it has internet. It keeps working and logging without internet.
 
-This repository holds the source code of firmware version **3.6.0**, its tests, and the tools to build and sign it.
+This repository holds the source code of firmware version **3.6.2**, its tests, and the tools to build and sign it.
 It is released under the MIT license (see `LICENSE`). The Knot Worried name and logo are not licensed under the MIT
 license.
 
@@ -60,7 +60,24 @@ How the code is organised: `docs/FIRMWARE_ARCHITECTURE.md` (Russian; an HTML cop
 decisions: `docs/DESIGN_NOTES.md` (Russian). Server protocol: `docs/SERVER_API.md`, log record types:
 `docs/EVENT_TYPES.json`, update file format: `docs/YMFW_FORMAT.md`.
 
-## What is new (3.5.11 to 3.6.0)
+## What is new (3.6.1 and 3.6.2)
+
+- **Secrets are never erased silently** (3.6.2). If the storage that holds the device key and the Wi-Fi passwords
+  cannot be read, the unit keeps it as it is, stops sending to the server, fails its self-test (a new version is
+  then rolled back) and notes it in the log. Only a factory reset that you ask for erases it; the yacht then has to
+  be linked again. The device key is made only on the first start, never to replace a key that cannot be read.
+- **Crash report** (3.6.2). After a crash the Update screen shows where it happened ("Crash before this start") and
+  the log keeps a record of it.
+- **The server link cannot hang for good** (3.6.2). If the part that talks to the server makes no progress for
+  15 minutes, the unit restarts and notes why. No Wi-Fi, no internet or sending switched off is not a hang.
+- **Less flash reading** (3.6.2): the count of records not yet sent is kept in memory.
+- **Clearer Priority hint** (3.6.1): the page does not promise an e-mail; the server tells you after 10 minutes out
+  of range.
+- **Going back to 3.6.1, 3.6.0 or 3.5.14 is safe:** the log, the settings and the secrets keep their format.
+
+Details: `docs/DESIGN_NOTES.md` (D114).
+
+## Earlier (3.5.11 to 3.6.0)
 
 - **Priority instead of "Pump"** (3.6.0). Every channel (voltage, current, temperature, humidity, water) has a
   **Priority** tick box. On: the channel has a normal range, and the unit notes in its log when the value leaves it

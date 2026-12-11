@@ -64,7 +64,7 @@ void write(const LogEventInput& ev, const Stamp& when) {
     uint8_t tr;
     store = storedInProfile(ev.type, profile.load(), anchors.find((uint16_t)storage::bootId(), off, tr));
     if (store) seq = elog->append(ev, when);
-    writeErrs = elog->stats().writeErrors;
+    writeErrs = elog->writeErrors();
     if (seq) {
       lastSeq = seq;
       edges.apply(ev.type, ev.flags, ev.source);
@@ -89,7 +89,7 @@ void flush() {
   Writing w;
   Lock l;
   if (elog->pending() && !elog->flush()) Serial.println("WARNING: event log write failed");
-  writeErrs = elog->stats().writeErrors;
+  writeErrs = elog->writeErrors();
   lastFlushMs = millis();
 }
 
@@ -250,6 +250,18 @@ PageStats pageStats() {
   return p;
 }
 
+SyncInfo syncInfo() {
+  SyncInfo i = {};
+  if (!elog) return i;
+  Lock l;
+  i.epoch = elog->epoch();
+  i.sentSeq = elog->sentSeq();
+  i.unsent = elog->unsent();
+  uint32_t n = elog->segmentCount(), max = elog->maxSegments();
+  i.usedPct = max ? (uint8_t)(n * 100 / max) : 0;
+  return i;
+}
+
 size_t readPacked(uint32_t afterSeq, size_t max, uint8_t* out, uint32_t& firstSeq, uint32_t& lastSeq) {
   firstSeq = lastSeq = 0;
   if (!elog || !max) return 0;
@@ -353,6 +365,8 @@ bool setProfile(uint8_t p) {
 void printFlashStats(Print& out) {
   out.printf("[flash] log on LittleFS: %lu segment(s) created, %lu append(s), %lu bytes since boot\n",
              (unsigned long)segStore.creates(), (unsigned long)segStore.appends(), (unsigned long)segStore.bytesWritten());
+  out.printf("[flash] log reads since boot: %lu call(s), %lu bytes\n", (unsigned long)segStore.reads(),
+             (unsigned long)segStore.bytesRead());
   out.printf("[flash] daily summaries: %lu record(s) stored, %lu bytes written since boot\n",
              (unsigned long)summary.count(), (unsigned long)sumStore.bytesWritten());
 }

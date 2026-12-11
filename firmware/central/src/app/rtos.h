@@ -26,8 +26,12 @@ void watchdogSubscribe();
 void watchdogFeed();
 // After a task watchdog reset: number of the task that stopped feeding (registration order: 1 t_log, 2 t_net,
 // 3 t_web, 4 t_io, 5 t_sens, 6 t_sync, 7 loopTask), 0 unknown. Read once at start; clears the note.
-int takeWatchdogNote();
+int takeWatchdogNote(bool* soft = nullptr);
 const char* taskName(int number);
+int taskNumber(const char* name);  // registration number of one of our tasks by name, 0 = none
+// Supervisor, just before a restart it asks for because a task made no progress (t_sync, D114): read by
+// takeWatchdogNote() at the next start with soft = true.
+void noteSoftWatchdog(int number);
 
 // How many of our registered tasks no longer exist (self-test).
 size_t missingTasks();

@@ -72,7 +72,18 @@ class EventLog {
   void readLast(size_t n, std::vector<LogRecord>& out);
 #endif
 
+  // unsent and the rest; unsent() costs no flash read while everything stored is already sent (the usual state
+  // with a working link); with a backlog one segment is read once and the count is then kept up to date.
   LogStats stats();
+  uint32_t unsent();
+  uint32_t writeErrors() const { return counters_.writeErrors; }
+  uint32_t sentSeq() const { return sentSeq_; }
+  uint32_t segmentCount() const { return (uint32_t)segs_.size(); }
+  uint32_t maxSegments() const { return maxSegs_; }
+#ifdef YM_HOST_TEST
+  uint32_t unsentRecount() { return recountUnsent(); }  // the count without the RAM shortcut and the cache
+  uint32_t unsentRecountOld();                          // the count of 3.6.1 (reads the whole segment), reference
+#endif
   uint32_t epoch() const { return epoch_; }
   uint32_t nextSeq() const { return seq_; }
 
@@ -101,6 +112,7 @@ class EventLog {
   void trimToMax();
   uint32_t scanLastValidSeq();
   bool readRecord(const Seg& s, uint32_t i, LogRecord& r);
+  uint32_t recountUnsent();  // pending + newer segments + the readable unsent records of the segment at the cursor
 
   SegmentStore& st_;
   ykv::KvStore& kv_;
@@ -110,6 +122,9 @@ class EventLog {
   uint32_t epoch_ = 0, seq_ = 1, seqResv_ = 0, sentSeq_ = 0, nextIdx_ = 0, maxSegs_ = kMinSegments;
   uint8_t pct_ = kLogPctDefault;
   LogStats counters_ = {};
+  uint32_t maxStored_ = 0;     // newest seq known readable on storage (begin) or written by flush
+  uint32_t unsentCache_ = 0;   // recountUnsent() kept up to date while unsentValid_ (used when sentSeq_ < maxStored_)
+  bool unsentValid_ = false;
 };
 
 }  // namespace ylog

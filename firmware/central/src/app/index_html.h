@@ -57,7 +57,7 @@ th{color:var(--muted);font-weight:600}.tbl{overflow-x:auto}.msg{margin-top:6px;f
 
 <section id="s-status">
 <div class="card"><h2>Channels</h2><div class="tiles" id="tiles"></div></div>
-<div class="card"><h2>System</h2><div class="grid" id="sys"></div><p class="muted" id="sensorsState"></p></div>
+<div class="card"><h2>System</h2><div class="grid" id="sys"></div></div>
 </section>
 
 <section id="s-history">
@@ -184,16 +184,14 @@ return '<div class="tile t-'+cl+'"><div class="tn">'+esc(nm(c))+'</div><div clas
 // On, and its device found (or the channel seen since start): a module that is not fitted gives no tile.
 function tilesHtml(k){const on=allCh(k).filter(c=>c.on&&(c.dev.found||c.listed));return on.length?on.map(tile).join(''):'<p class="none">No channels are on. Turn them on in Sensors.</p>'}
 async function status(){try{st=await get('/api/status')}catch(e){$('hdr').textContent='offline';return}
-const s=st.sensors;$('hdr').textContent=st.deviceId+' · '+st.firmware;
+$('hdr').textContent=st.deviceId+' · '+st.firmware;
 const w=st.wifi,a=st.ap;
 $('sys').innerHTML=stat('Wi-Fi',w.connected?esc(w.ssid)+' ('+w.rssi+' dBm)':'not connected',w.connected?'ok':'warn')+stat('Address',w.connected?w.ip:'—')+
 stat('Access point',a.on?esc(a.ssid)+(a.secured?' (WPA2)':' (open)'):'off')+stat('Time',fmtT(st.time.utc),st.time.trust?'':'warn')+stat('Time source',TRUST[st.time.trust]+(st.time.rtc?'':' · no RTC'))+
 stat('Log',st.log.fillPct+' % · '+st.log.profile)+stat('Uptime',dur(st.uptime))+stat('Free memory',Math.round(st.heap/1024)+' KB');
-const p=s.presence,ps=x=>x=='ok'?'ok':x=='missing'?'not found':x;
-$('sensorsState').textContent='Sensors: voltage ADC '+ps(p.adsVolt)+', current ADC '+ps(p.adsCurrent)+', DS18B20 '+p.temps+', humidity '+ps(p.sht)+'.';
 if(tab=='update')upd();
 if(tab=='status')try{$('tiles').innerHTML=tilesHtml(await get('/api/sensors/cards'))}catch(e){}}
-function upd(){const o=st.ota,v=o.server,bad=/rejected|failed|rolled/.test(v.state);$('oGrid').innerHTML=stat('Version',esc(st.firmware))+stat('Partition',esc(o.running))+stat('State',esc(o.state))+(o.last?stat('Last update',esc(o.last)):'');
+function upd(){const o=st.ota,v=o.server,bad=/rejected|failed|rolled/.test(v.state);$('oGrid').innerHTML=stat('Version',esc(st.firmware))+stat('Partition',esc(o.running))+stat('State',esc(o.state))+(o.last?stat('Last update',esc(o.last)):'')+(o.crash?stat('Crash before this start',esc(o.crash),'warn'):'');
 const latest=!v.at?'no heartbeat yet':!v.answer?'not reported by the server':!v.available?'nothing newer':esc(v.version)+(v.allowed?' · allowed':' · not allowed'),pct=v.total?' · '+Math.min(100,Math.round(v.received*100/v.total))+' %':'';
 $('uGrid').innerHTML=stat('Latest on server',latest,v.available&&v.allowed?'ok':'')+stat('Update state',esc(v.state)+pct)+(v.result?stat('Last result',esc(v.result),bad?'warn':'ok'):'')+(v.bad?stat('Rolled back, skipped',esc(v.bad),'warn'):'');
 $('uWait').textContent=!v.sync?'Sending to the server is off (Cloud screen).':(v.checking?'Asking the server… ':'')+v.wait+(v.unsafe?': '+v.unsafe:'')+(v.retryInS?' (in '+dur(v.retryInS)+')':'')}
@@ -229,7 +227,7 @@ function saveNtp(){act('ntpMsg',async()=>{const t=await post('/api/time/ntp',{on
 let cards=null;
 const ex=x=>'0x'+x.toString(16);
 const kk=id=>id.replace('.','_');
-const PRIOHINT='On: the normal range applies and alarms are formed; the server e-mails you after 10 min out of range. Off: the value is only shown.';
+const PRIOHINT='On: the normal range applies; the server will tell you if the channel stays out of range for 10 minutes. Off: the value is only shown.';
 const ST={found:['found','ok'],'not found':['not found','muted'],'beyond sensor range':['beyond sensor range','warn'],'no signal':['no signal','warn'],off:['off','muted'],alarm:['out of normal range','bad'],'no voltage':['no voltage','warn'],waiting:['waiting…','muted'],lost:['lost','warn']};
 const stTxt=c=>{const t=(ST[c.state]||[c.state,''])[0];return c.prio===false&&c.state=='found'?t+' · value only':t},stCls=c=>(ST[c.state]||['',''])[1];
 // Name on the page and the tiles: the channel's name, else its default name (table 4.1), as the server v2 shows it.

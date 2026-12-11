@@ -537,3 +537,116 @@ TEST(log_for_each_back_newest_first_resumable) {
   for (size_t i = 0; same && i < fwd.size(); ++i) same = d.v[i].seq == fwd[fwd.size() - 1 - i].seq;
   CHECK(same);
 }
+
+// ---------- unsent count without reading the flash (3.6.2) ----------
+
+// Steady state with a working link: everything stored is sent; the count comes from RAM (no read of the store).
+TEST(log_unsent_no_flash_read_when_everything_stored_is_sent) {
+  MemSegStore st(capFor(4));
+  MemKvStore kv;
+  EventLog log(st, kv);
+  CHECK(log.begin(config()));
+  for (int round = 0; round < 50; ++round) {
+    for (int i = 0; i < 7; ++i) log.append(ev(i), at(i));
+    int r0 = st.reads;
+    CHECK_EQ(log.unsent(), 7u);          // pending, not flushed yet: from RAM
+    CHECK(log.markSent(log.nextSeq() - 1));  // the sync usually sends records before the 5-s flush
+    CHECK_EQ(log.unsent(), 0u);
+    CHECK(log.flush());
+    CHECK_EQ(log.stats().unsent, 0u);
+    CHECK_EQ(st.reads, r0);              // none of the calls above read the store
+    for (int i = 0; i < 7; ++i) log.append(ev(i), at(i));
+    CHECK(log.flush());
+    int r1 = st.reads;
+    CHECK_EQ(log.stats().unsent, 7u);    // stored before it was sent: only its unsent tail is read
+    CHECK_EQ(log.unsent(), 7u);
+    CHECK(st.reads - r1 <= 1);           // one chunk (32 records) at most, then kept
+    CHECK(log.markSent(log.nextSeq() - 1));
+    CHECK_EQ(log.unsent(), 0u);
+  }
+  CHECK_EQ(log.unsentRecountOld(), 0u);
+}
+
+// With a backlog the segment at the cursor is read once; new records then only count up.
+TEST(log_unsent_backlog_reads_once_then_counts) {
+  MemSegStore st(capFor(4));
+  MemKvStore kv;
+  EventLog log(st, kv);
+  CHECK(log.begin(config()));
+  for (int i = 0; i < 3000; ++i) log.append(ev(i), at(i));  // two segments
+  CHECK(log.flush());
+  CHECK(log.markSent(100));
+  int r0 = st.reads;
+  CHECK_EQ(log.unsent(), 2900u);
+  int r1 = st.reads;
+  CHECK(r1 > r0);  // the segment at the cursor was read
+  CHECK_EQ(log.unsent(), 2900u);
+  for (int i = 0; i < 10; ++i) log.append(ev(i), at(i));
+  CHECK(log.flush());
+  CHECK_EQ(log.stats().unsent, 2910u);
+  CHECK_EQ(st.reads, r1);  // counted up, no new read
+  CHECK_EQ(log.unsentRecountOld(), 2910u);
+}
+
+// Random work, power cuts, write failures, size changes and clears: the count always equals the full count.
+TEST(log_unsent_equals_full_count_under_random_work) {
+  MemSegStore st(capFor(3));
+  MemKvStore kv;
+  uint32_t seed = 7;
+  auto next = [&](uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; };
+  uint16_t boot = 1;
+  auto* log = new EventLog(st, kv);
+  CHECK(log->begin(config(boot)));
+  uint32_t mismatches = 0;
+  for (int step = 0; step < 1500; ++step) {
+    switch (next(20)) {
+      case 0: case 1: case 2: case 3: case 4: case 5: case 6: {
+        uint32_t n = 1 + next(120);
+        for (uint32_t i = 0; i < n; ++i) log->append(ev((int32_t)i), at(step));
+        break;
+      }
+      case 7: case 8: case 9: case 10:
+        log->flush();
+        break;
+      case 11:
+        st.failNextWrite = true;
+        log->flush();
+        break;
+      case 12:
+        st.tearNextWriteAt = (int)(next(3) * kRecordSize + next(kRecordSize));
+        log->flush();
+        break;
+      case 13: case 14: case 15: {
+        uint32_t s = log->stats().sentSeq, top = log->nextSeq() - 1;
+        if (top > s) log->markSent(next(2) ? top : s + 1 + next(top - s));
+        break;
+      }
+      case 16:  // power cut: pending records are lost
+        delete log;
+        log = new EventLog(st, kv);
+        CHECK(log->begin(config(++boot)));
+        break;
+      case 17:
+        log->setLogPct((uint8_t)(20 + next(61)));
+        break;
+      case 18:
+        if (next(10) == 0) log->clear();
+        break;
+      default: {  // a sync cycle: read what is unsent, mark it sent
+        uint32_t s = log->stats().sentSeq, last = 0;
+        log->forEach(s + 1, [](const LogRecord& r, void* c) { *static_cast<uint32_t*>(c) = r.seq; return true; }, &last);
+        if (last) log->markSent(last);
+        break;
+      }
+    }
+    uint32_t fast = log->unsent(), full = log->unsentRecountOld();
+    CHECK_EQ(log->unsentRecount(), full);
+    if (fast != full) {
+      if (!mismatches) std::printf("  step %d: unsent %u, full count %u\n", step, (unsigned)fast, (unsigned)full);
+      ++mismatches;
+    }
+    CHECK_EQ(log->stats().unsent, full);
+  }
+  CHECK_EQ(mismatches, 0u);
+  delete log;
+}

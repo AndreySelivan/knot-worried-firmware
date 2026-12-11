@@ -41,7 +41,7 @@ check(has(dv,'INA226 #1 · 0x40')&&has(dv,'● found'),'device header');
 check(has(dv,'class="dev nf"')&&has(dv,'Not found. Check the wiring (VCC, GND, SDA, SCL).')&&has(dv,"probe('ina2')")&&!has(dv,'id="cc_ina2_v"'),'not found: grey, no cards, Check again');
 check(has(dv,'Reported as: Voltage 1')&&has(dv,'Reported as: its own channel · journal 0x23'),'reported as');
 check(has(dv,'<b>Аккумулятор · ina1.v</b>')&&has(dv,'id="nm_ina1_v" value="Аккумулятор" placeholder="Battery INA226 #1"')&&has(dv,'Shown here and on the server. <span id="nc_ina1_v">22 / 32 bytes</span>'),'name at the top, byte counter, default as placeholder');
-check(!has(dv,'>Pump</label>')&&has(dv,'id="pr_ina1_v" checked onchange="prioCh(\'ina1.v\')">Priority</label>')&&has(dv,'On: the normal range applies and alarms are formed; the server e-mails you after 10 min out of range. Off: the value is only shown.'),'Priority instead of Pump');
+check(!has(dv,'>Pump</label>')&&has(dv,'id="pr_ina1_v" checked onchange="prioCh(\'ina1.v\')">Priority</label>')&&has(dv,'On: the normal range applies; the server will tell you if the channel stays out of range for 10 minutes. Off: the value is only shown.')&&!has(dv,'e-mail'),'Priority instead of Pump; no e-mail promised');
 check(has(dv,'Off: the value is only shown. + pump runs and run time are counted.'),'current: pump hint');
 check(has(dv,'id="sd_ina1_v" checked>Show on dashboard')&&has(dv,'id="sd_clamp2_i">Show on dashboard'),'show on dashboard');
 check(has(dv,'id="on_ina1_i" checked disabled')&&has(dv,'Simple summary pump: always read.'),'summary pump cannot be switched off');

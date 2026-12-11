@@ -49,6 +49,13 @@ void edgeState(ysens::EdgeSet& out, uint32_t& lh);
 // When the log last stored a record from any task (esp_timer ms; 0 = none in this boot), for the life sign (G2).
 uint64_t lastAppendMs();
 // Server sync (t_sync): packed 32-byte records with seq > afterSeq, oldest first; returns the count.
+// Server sync (t_sync, every second): epoch, cursor, unsent count and log use, without reading the flash in the
+// usual state (everything stored already sent, core/event_log.h).
+struct SyncInfo {
+  uint32_t epoch, sentSeq, unsent;
+  uint8_t usedPct;
+};
+SyncInfo syncInfo();
 size_t readPacked(uint32_t afterSeq, size_t max, uint8_t* out, uint32_t& firstSeq, uint32_t& lastSeq);
 bool markSent(uint32_t seq);   // the server confirmed everything up to seq
 bool setLogPct(uint8_t pct);   // 20..80

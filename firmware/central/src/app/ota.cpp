@@ -402,6 +402,7 @@ struct PacedSink {
 bool pacedSink(const uint8_t* d, size_t n, void* c) {
   PacedSink& p = *static_cast<PacedSink*>(c);
   bool more = p.sink(d, n, p.ctx);
+  cloud::markAlive();  // a slow download that still moves is not a stall (D114)
   paceBlock(n, false);  // t_sync is not on the watchdog; the pause lets loopTask run
   return more;
 }
@@ -437,6 +438,7 @@ void runDownloadTest() {
   ysync::FetchResult r = t.get(url.substring(slash).c_str(), "", "", 0, [](const uint8_t* d, size_t n, void* x) {
     Ctx& c = *static_cast<Ctx*>(x);
     c.h.update(d, n);
+    cloud::markAlive();
     if (c.delayMs) vTaskDelay(pdMS_TO_TICKS(c.delayMs));
     paceBlock(n, false);
     return true;
@@ -535,6 +537,8 @@ void begin() {
   if (!lastResult.length() && ns.state != State::Idle) lastResult = resultText(ns);
   netSnap = ns;
 }
+
+bool pageUploadActive() { return owner.load() == 1; }
 
 void attachServer(const char* baseUrl) { snprintf(netBase, sizeof(netBase), "%s", baseUrl ? baseUrl : ""); }
 
@@ -670,10 +674,11 @@ String statusJson() {
                   String(n.reportSent) + ",\"acked\":" + (n.reportAcked ? "true" : "false") + "}" +
                   ",\"checking\":" + (checkAsked ? "true" : "false") + ",\"sync\":" +
                   (cloud::syncEnabled() ? "true" : "false") + "}";
+  String crash = health::lastCrash();
   return String("{\"running\":\"") + (run ? run->label : "?") + "\",\"version\":\"" YM_FW_VERSION "\",\"state\":\"" + st +
          "\",\"previous\":\"" + prev + "\",\"lastInvalid\":\"" + (bad ? bad->label : "") + "\",\"last\":" +
          q(last.c_str()) + ",\"keys\":[" + (slotSet(0) ? "true" : "false") + "," + (slotSet(1) ? "true" : "false") +
-         "],\"server\":" + server + "}";
+         "],\"crash\":" + q(crash.c_str()) + ",\"server\":" + server + "}";
 }
 
 void noteRestart(const char* why) {

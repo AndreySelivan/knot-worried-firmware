@@ -87,3 +87,27 @@ TEST(cred_key_names_fit_nvs) {
   for (int i = 0; i < CRED_COUNT; ++i) if (i != 1) CHECK(std::strlen(CredStore::keyName((CredId)i, kb)) <= ykv::kMaxNameLen);
   CHECK(std::strcmp(CredStore::keyName(wifiPass(19), kb), "wp19") == 0);
 }
+
+// read(): the reason, so that "absent" is never confused with "cannot be read" (D114).
+TEST(cred_read_tells_absent_from_unreadable) {
+  MemKvStore kv;
+  CredStore c(kv);
+  c.begin();
+  char buf[80] = "x";
+  CHECK(c.read(CRED_SERVER_TOKEN, buf, sizeof(buf)) == ykv::Result::NotFound);
+  CHECK_EQ(buf[0], 0);
+  CHECK(c.set(CRED_SERVER_TOKEN, "abc123"));
+  CHECK(c.read(CRED_SERVER_TOKEN, buf, sizeof(buf)) == ykv::Result::Ok && !strcmp(buf, "abc123"));
+  char small[3];
+  CHECK(c.read(CRED_SERVER_TOKEN, small, sizeof(small)) == ykv::Result::TooSmall);
+  CHECK(c.read((CredId)1, buf, sizeof(buf)) == ykv::Result::Error);  // reserved id
+  kv.failGets = true;
+  CHECK(c.read(CRED_SERVER_TOKEN, buf, sizeof(buf)) == ykv::Result::Error);
+  CHECK(!c.get(CRED_SERVER_TOKEN, buf, sizeof(buf)));
+  kv.failGets = false;
+  kv.setU16("ym-cred", "schema", kCurrentSchema + 1);  // written by a newer firmware
+  CredStore n(kv);
+  CHECK(n.begin() == State::Newer);
+  CHECK(n.read(CRED_SERVER_TOKEN, buf, sizeof(buf)) == ykv::Result::Error);
+  CHECK(n.read(CRED_AP_PASS, buf, sizeof(buf)) == ykv::Result::Error);  // absent there too, but not readable
+}

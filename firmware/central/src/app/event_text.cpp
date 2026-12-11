@@ -60,6 +60,13 @@ String eventText(uint8_t type, uint8_t severity, uint32_t source, const uint8_t 
     case EV_SERVER_LOST:     return "Server not reachable (" + (v > 0 ? "HTTP " + String(v) : String("no connection")) + ")";
     case EV_SERVER_BLOCKED:  return "Server refuses this device or e-mail (HTTP " + String(v) + " Not available), next try in 6 h";
     case EV_SERVER_UNBLOCKED: return "Server no longer refuses this device (HTTP " + String(v) + ")";
+    case EV_STORAGE_FAULT: {
+      String part = source == SRC_PART_NVS_SEC ? "Secrets storage (nvs_sec)" : "Settings storage (nvs)";
+      String what = data[4] == STORAGE_ERASED ? "erased, settings start empty"
+                    : data[4] == STORAGE_ERASED_BY_RESET ? "erased by the factory reset; new device key, link again"
+                                                         : "kept as it is, not usable; a factory reset erases it";
+      return part + " unusable (error 0x" + String((uint32_t)v, HEX) + "): " + what;
+    }
     case EV_WIFI_LOST:       return v < 0 ? String("Wi-Fi network from the setup page did not connect")
                                           : "Wi-Fi connection lost (slot " + String(v) + ")";
     case EV_AP_ON: {
@@ -131,8 +138,18 @@ String eventText(uint8_t type, uint8_t severity, uint32_t source, const uint8_t 
     case EV_LOG_CLEARED:     return "Event log cleared (new epoch " + String((uint32_t)v, HEX) + ")";
     case EV_FACTORY_RESET:   return "Factory reset (" + String(v == 1 ? "BOOT button" : v == 3 ? "page" : "serial") + ")";
     case EV_LOG_OVERWRITTEN_UNSENT: return String((uint32_t)v) + " unsent log records overwritten";
-    case EV_WATCHDOG_RESET:  return String("Restarted by the ") + (v == 6 ? "task" : v == 5 ? "interrupt" : "system") +
-                                    " watchdog" + (source ? ", task " + String(rtos::taskName((int)source)) : String(""));
+    case EV_WATCHDOG_RESET:
+      if (v == WDT_SOFT_SYNC)
+        return "Restarted by the supervisor: task " + String(rtos::taskName((int)source)) + " made no progress";
+      return String("Restarted by the ") + (v == 6 ? "task" : v == 5 ? "interrupt" : "system") +
+             " watchdog" + (source ? ", task " + String(rtos::taskName((int)source)) : String(""));
+    case EV_CRASH_DUMP: {
+      if (data[5] & CRASH_UNREADABLE) return String("Crashed before this start (core dump unreadable)");
+      char pc[12];
+      snprintf(pc, sizeof(pc), "0x%08lx", (unsigned long)(uint32_t)v);
+      return "Crashed before this start: task " + String(source ? rtos::taskName((int)source) : "not ours") + ", PC " + pc +
+             ", cause " + String(data[4]) + ((data[5] & CRASH_OTHER_FIRMWARE) ? " (another firmware build)" : "");
+    }
     case EV_SELF_TEST:       return v == 0 ? String("Self-test passed") : "Self-test failed (mask " + String(v, HEX) + ")";
     case EV_LOG_DROPPED:     return String((uint32_t)v) + " events dropped (queue full)";
     default:                 return "Event " + String(type) + " value " + String(v);

@@ -24,6 +24,8 @@ class LittleFsSegStore : public ylog::SegmentStore {
   uint32_t creates() const { return creates_; }
   uint32_t appends() const { return appends_; }
   uint32_t bytesWritten() const { return bytes_; }
+  uint32_t reads() const { return reads_; }
+  uint32_t bytesRead() const { return readBytes_; }
 
  private:
   void pathOf(uint32_t i, char out[32]) const;
@@ -31,5 +33,5 @@ class LittleFsSegStore : public ylog::SegmentStore {
   const char* dir_;
   fs::File readFile_;  // one cached read handle: readers go through a segment in order
   uint32_t readIdx_ = UINT32_MAX;
-  uint32_t creates_ = 0, appends_ = 0, bytes_ = 0;
+  uint32_t creates_ = 0, appends_ = 0, bytes_ = 0, reads_ = 0, readBytes_ = 0;
 };

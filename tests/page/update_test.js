@@ -50,5 +50,11 @@ check(E('uWait').textContent=='Sending to the server is off (Cloud screen).','sy
 // 10. Server text is escaped.
 mk({available:true,version:'<b>9</b>',wait:''});
 check(E('uGrid').innerHTML.indexOf('<b>9</b>')<0,'escaped');
+// 11. Core dump found at this start (D114): shown in warning colour, escaped; absent when there is none.
+mk({});
+check(E('oGrid').innerHTML.indexOf('Crash before this start')<0,'no crash line');
+st.ota.crash='task t_sync, PC 0x42001234, cause 29 <x>';upd();
+check(E('oGrid').innerHTML.indexOf('Crash before this start')>=0&&E('oGrid').innerHTML.indexOf('0x42001234')>=0&&E('oGrid').innerHTML.indexOf('value warn')>=0,'crash line');
+check(E('oGrid').innerHTML.indexOf('<x>')<0,'crash escaped');
 log.push(checks+' checks, '+fails+' failures');
 log.join('\n');

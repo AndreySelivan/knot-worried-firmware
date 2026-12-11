@@ -30,6 +30,7 @@ volatile bool subscribed[kMaxOwn];
 
 // Survives the software reset after the watchdog panic (not a power cycle).
 constexpr uint32_t kNoteMagic = 0x57445431;  // "WDT1"
+constexpr uint32_t kSoftMagic = 0x53574431;  // "SWD1": restart asked by the supervisor (D114)
 struct WdtNote {
   uint32_t magic;
   uint32_t task;  // index + 1 in the registry, 0 = none of ours
@@ -104,10 +105,23 @@ void watchdogFeed() {
   if (i >= 0) lastFeed[i] = xTaskGetTickCount();
 }
 
-int takeWatchdogNote() {
-  int t = wdtNote.magic == kNoteMagic ? (int)wdtNote.task : 0;
+int takeWatchdogNote(bool* soft) {
+  bool s = wdtNote.magic == kSoftMagic;
+  int t = wdtNote.magic == kNoteMagic || s ? (int)wdtNote.task : 0;
   wdtNote.magic = 0;
+  if (soft) *soft = s;
   return t;
+}
+
+void noteSoftWatchdog(int number) {
+  wdtNote.task = (uint32_t)number;
+  wdtNote.magic = kSoftMagic;
+}
+
+int taskNumber(const char* name) {
+  for (size_t i = 0; i < ownCount; ++i)
+    if (strcmp(own[i].name, name) == 0) return (int)i + 1;
+  return 0;
 }
 
 const char* taskName(int number) {

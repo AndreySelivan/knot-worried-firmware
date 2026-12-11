@@ -7,6 +7,10 @@
 
 namespace cloud {
 
+// t_sync life mark (D114): esp_timer ms of its last loop pass or received download block, 0 = not started.
+uint64_t lastAliveMs();
+void markAlive();  // t_sync only
+
 bool begin(const char* deviceId);  // "YM-<MAC>"; after storage and the log, before the task starts
 void taskFn(void*);
 ysync::Status status();         // snapshot, any task

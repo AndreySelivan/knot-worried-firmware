@@ -16,6 +16,8 @@ ycred::CredStore& creds();       // the only access to secrets (nvs_sec)
 uint32_t bootId();               // ym-sys/boot_cnt of this run
 bool nvsOk();                    // main NVS opened and settings writable (self-test)
 bool secretsOk();                // nvs_sec opened and secrets writable
+// Factory reset only (D114): nvs_sec that could not be used as it was (kept at start) is erased now. True if erased.
+bool eraseUnusableSecrets();
 void printFlashStats(Print& out); // NVS writes done / skipped since boot
 
 }  // namespace storage

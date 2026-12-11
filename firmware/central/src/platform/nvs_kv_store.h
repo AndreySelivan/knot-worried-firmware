@@ -4,8 +4,16 @@
 
 class NvsKvStore : public ykv::KvStore {
  public:
-  explicit NvsKvStore(const char* partitionLabel) : label_(partitionLabel) {}
+  // eraseIfUnusable: a partition that cannot be used as it is (no free page, newer NVS format) is erased and started
+  // empty; false (secrets, D114): it stays as it is and unusable, nothing is erased.
+  NvsKvStore(const char* partitionLabel, bool eraseIfUnusable) : label_(partitionLabel), eraseIfUnusable_(eraseIfUnusable) {}
   bool begin();  // nvs_flash_init_partition
+  // What begin() met: 0 = the partition opened as it was; else the esp_err of the first init.
+  int32_t initError() const { return initError_; }
+  bool erased() const { return erased_; }    // begin() erased it (eraseIfUnusable)
+  bool unusable() const { return unusable_; }  // kept as it was and not usable (not eraseIfUnusable)
+  // The owner asked for it (factory reset): erase an unusable partition and start it empty. True if it is usable now.
+  bool eraseUnusable();
   const char* label() const { return label_; }
 
   ykv::Result get(const char* ns, const char* key, ykv::Type t, void* buf, size_t* len) override;
@@ -19,6 +27,9 @@ class NvsKvStore : public ykv::KvStore {
 
  private:
   const char* label_;
+  bool eraseIfUnusable_;
+  int32_t initError_ = 0;
+  bool erased_ = false, unusable_ = false;
   uint32_t writes_ = 0;
   uint32_t skipped_ = 0;
 };

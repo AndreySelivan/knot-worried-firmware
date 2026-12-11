@@ -240,10 +240,27 @@ bool SyncClient::begin(const Deps& d) {
 }
 
 bool SyncClient::ensureKey() {
-  if (d_.creds->get(ycred::CRED_SERVER_TOKEN, key_, sizeof(key_)) && isHex(key_, kKeyHexLen)) return true;
-  // First start only: the key is never erased afterwards (contract v1, D72).
+  ykv::Result r = d_.creds->read(ycred::CRED_SERVER_TOKEN, key_, sizeof(key_));
+  if (r == ykv::Result::Ok && isHex(key_, kKeyHexLen)) {
+    keyState_ = KeyState::Ok;
+    return true;
+  }
+  // Only when there is no key at all and the secrets can be written: first start (contract v1, D72). A key that is
+  // there but cannot be read (store error, secrets of a newer firmware) or is not 64 hex digits is never replaced
+  // (D114): the server binding would be lost; sync stays off in this run.
+  if (r != ykv::Result::NotFound || !d_.creds->writable()) {
+    keyState_ = r == ykv::Result::Ok ? KeyState::Malformed : KeyState::Unreadable;
+    ycred::CredStore::wipe(key_, sizeof(key_));
+    return false;
+  }
   randomHex(d_.random, key_, kKeyHexLen);
-  return d_.creds->set(ycred::CRED_SERVER_TOKEN, key_);
+  if (!d_.creds->set(ycred::CRED_SERVER_TOKEN, key_)) {
+    keyState_ = KeyState::NotSaved;
+    ycred::CredStore::wipe(key_, sizeof(key_));
+    return false;
+  }
+  keyState_ = KeyState::Created;
+  return true;
 }
 
 void SyncClient::saveClaim() {

@@ -40,17 +40,17 @@ State CredStore::begin() {
   return state_ = State::Current;
 }
 
-bool CredStore::get(CredId id, char* out, size_t cap) {
-  if (!cap) return false;
+bool CredStore::get(CredId id, char* out, size_t cap) { return read(id, out, cap) == ykv::Result::Ok; }
+
+ykv::Result CredStore::read(CredId id, char* out, size_t cap) {
+  if (!cap) return ykv::Result::TooSmall;
   out[0] = 0;
-  if (!validId(id) || !writable()) return false;
+  if (!validId(id) || !writable()) return ykv::Result::Error;
   char kb[8];
   size_t n = cap;
-  if (kv_.get(kNs, keyName(id, kb), Type::Str, out, &n) != ykv::Result::Ok) {
-    wipe(out, cap);
-    return false;
-  }
-  return true;
+  ykv::Result r = kv_.get(kNs, keyName(id, kb), Type::Str, out, &n);
+  if (r != ykv::Result::Ok) wipe(out, cap);
+  return r;
 }
 
 bool CredStore::set(CredId id, const char* value) {
