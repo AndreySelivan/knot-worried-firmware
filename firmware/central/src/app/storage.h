@@ -9,6 +9,8 @@
 
 namespace storage {
 
+// Before setup(), from verifyRollbackLater(): opens "nvs" before the Arduino core does (D114, 3.6.3).
+void openEarly();
 bool begin();                    // in setup(), before any task starts
 ysettings::Settings& settings();
 ykv::KvStore& mainKv();

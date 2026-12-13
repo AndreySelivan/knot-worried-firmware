@@ -7,7 +7,10 @@ class NvsKvStore : public ykv::KvStore {
   // eraseIfUnusable: a partition that cannot be used as it is (no free page, newer NVS format) is erased and started
   // empty; false (secrets, D114): it stays as it is and unusable, nothing is erased.
   NvsKvStore(const char* partitionLabel, bool eraseIfUnusable) : label_(partitionLabel), eraseIfUnusable_(eraseIfUnusable) {}
-  bool begin();  // nvs_flash_init_partition
+  bool begin();  // nvs_flash_init_partition, or the result of openEarly() for this partition
+  // Before initArduino() opens "nvs" (from verifyRollbackLater()): open the main settings partition and erase only it
+  // when unusable, so that the core does not erase the first NVS partition, nvs_sec (core/nvs_open.h, D114, 3.6.3).
+  static void openEarly(const char* partitionLabel);
   // What begin() met: 0 = the partition opened as it was; else the esp_err of the first init.
   int32_t initError() const { return initError_; }
   bool erased() const { return erased_; }    // begin() erased it (eraseIfUnusable)

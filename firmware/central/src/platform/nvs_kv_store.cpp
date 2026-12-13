@@ -4,6 +4,8 @@
 #include <nvs_flash.h>
 #include <string.h>
 
+#include "../core/nvs_open.h"
+
 using ykv::Result;
 using ykv::Type;
 
@@ -57,19 +59,26 @@ bool alreadyStored(nvs_handle_t h, const char* key, Type t, const void* buf, siz
 
 }  // namespace
 
+namespace {
+
+struct EspNvsOps : ykv::NvsOps {
+  int32_t init(const char* label) override { return (int32_t)nvs_flash_init_partition(label); }
+  int32_t erase(const char* label) override { return (int32_t)nvs_flash_erase_partition(label); }
+};
+
+EspNvsOps espOps;
+ykv::EarlyNvs early;  // written before setup() (one task), read by begin() in setup()
+
+}  // namespace
+
+void NvsKvStore::openEarly(const char* partitionLabel) { early.open(espOps, partitionLabel, true); }
+
 bool NvsKvStore::begin() {
-  esp_err_t e = nvs_flash_init_partition(label_);
-  initError_ = e;
-  if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-    if (!eraseIfUnusable_) {  // secrets: the device key is never erased by the firmware alone (D72, D114)
-      unusable_ = true;
-      return false;
-    }
-    nvs_flash_erase_partition(label_);  // main settings: erase and start clean, as before 3.6.2 (now logged)
-    erased_ = true;
-    e = nvs_flash_init_partition(label_);
-  }
-  return e == ESP_OK;
+  ykv::OpenResult r = early.take(espOps, label_, eraseIfUnusable_);
+  initError_ = r.initError;
+  erased_ = r.erased;      // main settings: erased and started clean, as before 3.6.2 (now logged)
+  unusable_ = r.unusable;  // secrets: the device key is never erased by the firmware alone (D72, D114)
+  return r.ok;
 }
 
 bool NvsKvStore::eraseUnusable() {

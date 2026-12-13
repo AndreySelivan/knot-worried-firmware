@@ -32,7 +32,12 @@ using namespace yota;
 using ysettings::Key;
 
 // The core confirms a new image by itself before setup() unless the sketch says it will (DESIGN_NOTES.md D64).
-extern "C" bool verifyRollbackLater() { return true; }
+// initArduino() calls this just before it opens "nvs" itself: open it first, so that an unusable "nvs" is erased
+// alone and the core does not erase the first NVS partition, nvs_sec (D114, 3.6.3).
+extern "C" bool verifyRollbackLater() {
+  storage::openEarly();
+  return true;
+}
 
 namespace ota {
 namespace {

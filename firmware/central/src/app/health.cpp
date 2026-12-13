@@ -3,12 +3,14 @@
 #include <Arduino.h>
 #include <esp_app_desc.h>
 #include <esp_core_dump.h>
+#include <esp_partition.h>
 #include <esp_timer.h>
 #include <freertos/semphr.h>
 
 #include <atomic>
 
 #include "../app_config.h"
+#include "../core/crash_dump.h"
 #include "../core/sync_watch.h"
 #include "cloud.h"
 #include "log_task.h"
@@ -40,44 +42,51 @@ void setCrash(const char* t) {
 }
 
 // Core dump left by a crash (or a task watchdog panic) before this start (D114): one CRASH_DUMP record, a line for
-// the Update screen and the USB log, then the dump is erased. Decode the PC with build/release-<version>/*.elf.
+// the Update screen and the USB log, then the dump is erased. A blank partition is no dump (core/crash_dump.h, 3.6.3).
+// Decode the PC with build/release-<version>/*.elf.
+esp_core_dump_summary_t dumpSummary;  // ~200 bytes, read once
+
+struct EspDump : ycrash::DumpSource {
+  const esp_partition_t* part =
+      esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_COREDUMP, nullptr);
+  bool partitionFound() override { return part != nullptr; }
+  bool readSizeWord(uint32_t& size) override { return esp_partition_read(part, 0, &size, sizeof(size)) == ESP_OK; }
+  int32_t imageCheck() override { return (int32_t)esp_core_dump_image_check(); }
+  bool summary(ycrash::Summary& s) override {
+    if (esp_core_dump_get_summary(&dumpSummary) != ESP_OK) return false;
+    static_assert(sizeof(dumpSummary.exc_task) < sizeof(s.task), "task name");
+    static_assert(sizeof(dumpSummary.app_elf_sha256) < sizeof(s.elfSha), "ELF SHA prefix");
+    memcpy(s.task, dumpSummary.exc_task, sizeof(dumpSummary.exc_task));
+    memcpy(s.elfSha, dumpSummary.app_elf_sha256, sizeof(dumpSummary.app_elf_sha256));
+    s.pc = dumpSummary.exc_pc;
+    s.cause = dumpSummary.ex_info.exc_cause;
+    s.btCorrupted = dumpSummary.exc_bt_info.corrupted;
+    return true;
+  }
+  void erase() override { esp_core_dump_image_erase(); }
+};
+
 void readCrashDump() {
-  esp_err_t c = esp_core_dump_image_check();
-  if (c == ESP_ERR_NOT_FOUND) return;
   using namespace ylog;
-  if (c != ESP_OK) {
-    log_task::post(LogEventInput::make(EV_CRASH_DUMP, SEV_WARN).crashDump(0, 0, CRASH_UNREADABLE));
-    setCrash("a core dump was there but could not be read");
-    Serial.printf("[health] core dump present but unreadable (0x%x); erased\n", (unsigned)c);
-    esp_core_dump_image_erase();
-    return;
-  }
-  static esp_core_dump_summary_t s;  // ~200 bytes, read once
-  if (esp_core_dump_get_summary(&s) != ESP_OK) {
-    log_task::post(LogEventInput::make(EV_CRASH_DUMP, SEV_WARN).crashDump(0, 0, CRASH_UNREADABLE));
-    setCrash("a core dump was there but could not be read");
-    esp_core_dump_image_erase();
-    return;
-  }
-  char task[sizeof(s.exc_task) + 1] = {};
-  memcpy(task, s.exc_task, sizeof(s.exc_task));
+  EspDump src;
   char mine[17] = {};
   esp_app_get_elf_sha256(mine, sizeof(mine));
-  const char* theirs = (const char*)s.app_elf_sha256;
-  size_t n = strnlen(theirs, sizeof(s.app_elf_sha256));
-  if (n > strlen(mine)) n = strlen(mine);
-  bool other = n > 0 && strncmp(mine, theirs, n) != 0;
-  uint8_t bits = (other ? CRASH_OTHER_FIRMWARE : 0) | (s.exc_bt_info.corrupted ? CRASH_BT_CORRUPTED : 0);
-  uint8_t cause = (uint8_t)(s.ex_info.exc_cause > 255 ? 255 : s.ex_info.exc_cause);
-  log_task::post(LogEventInput::make(EV_CRASH_DUMP, SEV_WARN, (uint32_t)rtos::taskNumber(task)).crashDump(s.exc_pc, cause, bits));
-  char line[160];
-  snprintf(line, sizeof(line), "task %s, PC 0x%08lx, cause %u%s", task[0] ? task : "?", (unsigned long)s.exc_pc,
-           (unsigned)cause, other ? " (another firmware build)" : "");
-  setCrash(line);
-  Serial.printf("[health] crashed before this start: %s; backtrace", line);
-  for (uint32_t i = 0; i < s.exc_bt_info.depth && i < 16; ++i) Serial.printf(" 0x%08lx", (unsigned long)s.exc_bt_info.bt[i]);
-  Serial.printf("%s\n", s.exc_bt_info.corrupted ? " (corrupted)" : "");
-  esp_core_dump_image_erase();
+  ycrash::Report r = ycrash::readDump(src, mine);
+  if (r.found == ycrash::Found::None) return;
+  if (r.found == ycrash::Found::Unreadable) {
+    log_task::post(LogEventInput::make(EV_CRASH_DUMP, SEV_WARN).crashDump(0, 0, CRASH_UNREADABLE));
+    setCrash(r.line);
+    Serial.printf("[health] core dump present but unreadable (size word 0x%08lx, err 0x%lx); erased\n",
+                  (unsigned long)r.sizeWord, (unsigned long)r.err);
+    return;
+  }
+  log_task::post(LogEventInput::make(EV_CRASH_DUMP, SEV_WARN, (uint32_t)rtos::taskNumber(r.s.task)).crashDump(r.s.pc, r.cause, r.bits));
+  setCrash(r.line);
+  Serial.printf("[health] crashed before this start: %s; dump ELF %s, this ELF %s; backtrace", r.line,
+                r.s.elfSha[0] ? r.s.elfSha : "?", mine);
+  for (uint32_t i = 0; i < dumpSummary.exc_bt_info.depth && i < 16; ++i)
+    Serial.printf(" 0x%08lx", (unsigned long)dumpSummary.exc_bt_info.bt[i]);
+  Serial.printf("%s\n", dumpSummary.exc_bt_info.corrupted ? " (corrupted)" : "");
 }
 
 // Self-test (FIRMWARE_ARCHITECTURE.md section 14). Returns the mask of failed required checks;

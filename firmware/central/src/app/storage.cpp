@@ -11,7 +11,8 @@ using ysettings::SchemaState;
 namespace storage {
 namespace {
 
-NvsKvStore nvsMain("nvs", true);
+constexpr const char* kMainLabel = "nvs";  // the partition the Arduino core opens in initArduino()
+NvsKvStore nvsMain(kMainLabel, true);
 NvsKvStore nvsSec("nvs_sec", false);  // never erased without the owner (D114)
 ysettings::Settings cfgStore(nvsMain);  // production: no migrations yet (schema 1)
 ycred::CredStore credStore(nvsSec);
@@ -20,6 +21,8 @@ uint32_t boot = 0;
 bool mainOk = false, secOk = false;
 
 }  // namespace
+
+void openEarly() { NvsKvStore::openEarly(kMainLabel); }
 
 bool begin() {
   using namespace ylog;
