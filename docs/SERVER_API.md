@@ -23,7 +23,7 @@
 |---|---|---|---|---|
 | 1 | `/api/v1/device/register` | нет | `{"device_id","key","fw"}` (`key` — `^[0-9a-f]{64}$`, `fw` не пустая) | `200 {"status":"registered"}` — новое; `200 {"status":"known"}` — тот же ключ; `409` — другой ключ у устройства, привязанного к аккаунту (владелец сначала удаляет яхту на сайте) |
 | 2 | `/api/v1/device/claim` | да | `{"email"}` | `200 {"status":"email_sent"}`; не больше 3 писем в сутки на адрес и на устройство |
-| 3 | — | — | — | привязка завершается в браузере по ссылке `https://boat.selivanoff.com/claim/<токен>` из письма, кнопка «Connect this yacht» |
+| 3 | — | — | — | привязка завершается в браузере по ссылке `https://boat.selivanoff.com/claim/<токен>` из письма, кнопка «Connect this boat» |
 | 4 | `/api/v1/device/log` | да | `{"epoch":<u32>,"records":"<base64 из N·32 байт>"}`, N ≤ 200 | `200 {"ack_seq":<наибольший принятый seq>}` |
 | 5 | `/api/v1/device/heartbeat` | да | `{"fw","uptime_s","rssi","log_used_pct","time_trust","device_utc","time_source","sensors","limits","ota","chd","chv"}` (`limits`, `chd` необязательные, D105, D108) | `200 {"server_time_utc":<unix>,"update":{…},"ota_ack":"<версия>","ch_rev":"<ревизия>"}` (`ota`, `update` и необязательное `ota_ack` — раздел «Обновление по сети») |
 | 6 | `GET <url из update>` | да | — | файл `.ymfw`, `application/octet-stream`, поддержка `Range`; `403`, если устройству не разрешено |
@@ -33,7 +33,7 @@
 - **Когда обращается:** отправка включена (`ym-net/sync_on`, по умолчанию 1; страница Cloud, serial `cloud on|off`),
   станция Wi-Fi подключена, имя сервера разрешается в DNS, время подтверждено (`time_trust` 1 или 2).
 - **Регистрация** — один раз после каждого запуска (ответ `known` — нормально). `409` показывается на экране Cloud:
-  «already linked to another account: remove this yacht on the website first»; повторы — по расписанию ошибок,
+  «already linked to another account: remove this boat on the website first»; повторы — по расписанию ошибок,
   после удаления яхты на сайте регистрация проходит сама.
 - **Журнал** — только при хорошей связи (сигнал не хуже −75 dBm без перерыва минуту). Пачка: до 200 записей
   с `seq > sent_seq` по возрастанию, номера могут идти с пропусками. Курсор `sent_seq` двигается только после ответа:

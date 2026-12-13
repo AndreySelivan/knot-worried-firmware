@@ -5,7 +5,7 @@
 // resources. Kept in a header so the Arduino preprocessor does not read the JavaScript as C++.
 const char INDEX_HTML[] PROGMEM = R"YMHTML(<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Yacht Monitor</title>
+<title>Knot Worried</title>
 <style>
 :root{--bg:#eef2f5;--card:#fff;--fg:#18232d;--muted:#5f6f7e;--line:#dbe2e8;--soft:#f3f6f8;--acc:#075e78;--ok:#167245;--warn:#a45a00;--bad:#b3261e}
 @media(prefers-color-scheme:dark){:root{--bg:#0f1820;--card:#16222c;--fg:#e1e9ef;--muted:#93a4b1;--line:#2a3a47;--soft:#1d2b36;--acc:#57c2cd;--ok:#5ccf8f;--warn:#e7a54a;--bad:#ff8a80}}
@@ -51,7 +51,7 @@ th{color:var(--muted);font-weight:600}.tbl{overflow-x:auto}.msg{margin-top:6px;f
 .chh{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;align-items:baseline}.chh .big{font-size:24px;font-weight:700}
 .sum .sr{display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line)}.sum .sr b{flex:1 1 140px;overflow-wrap:anywhere}
 </style></head><body>
-<header><b>Yacht Monitor</b> <span class="muted" id="hdr"></span>
+<header><b>Knot Worried</b> <span class="muted" id="hdr"></span>
 <nav id="nav"></nav></header>
 <main>
 
@@ -135,10 +135,10 @@ th{color:var(--muted);font-weight:600}.tbl{overflow-x:auto}.msg{margin-top:6px;f
 <div class="card"><h2>Sending to the server</h2>
 <div class="row"><div id="sInd" class="ind">…</div><button id="sBtn" class="big" onclick="cSync()">…</button></div><div class="msg" id="sMsgC"></div>
 <div class="grid" id="cGrid"></div><p id="cNote"></p></div>
-<div class="card"><h2>Link this device</h2><div id="cState" class="lst">…</div><p id="cHelp">Enter the owner's e-mail. The server sends a link to it; open it and press "Connect this yacht". Check Spam if it does not arrive.</p>
+<div class="card"><h2>Link this device</h2><div id="cState" class="lst">…</div><p id="cHelp">Enter the owner's e-mail. The server sends a link to it; open it and press "Connect this boat". Check Spam if it does not arrive.</p>
 <div class="row" id="cForm"><input id="cEmail" type="email" placeholder="owner@example.com" autocomplete="email" oninput="cEdited=true;cBtn()"><button id="cLink" class="big" onclick="claim()">Link this device</button></div>
 <div class="msg" id="cMsg"></div></div>
-<div class="card"><h2>Unlink</h2><p>Erases the link state on this device only. Nothing is sent to the server: to remove the link there, remove this yacht on the website. Type UNLINK to confirm.</p>
+<div class="card"><h2>Unlink</h2><p>Erases the link state on this device only. Nothing is sent to the server: to remove the link there, remove this boat on the website. Type UNLINK to confirm.</p>
 <div class="row"><input id="cWord" placeholder="UNLINK"><button class="danger big" onclick="unlink()">Unlink</button></div><div class="msg" id="ulMsg"></div></div>
 </section>
 
@@ -352,7 +352,7 @@ async function logStats(){try{const l=await get('/api/log/stats');$('lGrid').inn
 stat('Unsent to server',l.unsent)+stat('Profile',l.profile)+stat('Daily summaries',l.summaries)+stat('Epoch',l.epoch)+stat('Write errors',l.writeErrors,l.writeErrors?'bad':'');$('lPct').value=l.logPct}catch(e){$('lMsg').textContent=e.message}}
 function saveLogPct(){act('lMsg',async()=>{const t=await post('/api/log/settings',{logPct:$('lPct').value});logStats();return t})}
 function clearLog(){act('clrMsg',async()=>{const t=await post('/api/log/clear',{confirm:$('clrWord').value.trim()});$('clrWord').value='';logStats();return t})}
-const C409='already linked to another account: remove this yacht on the website first';
+const C409='already linked to another account: remove this boat on the website first';
 const C403='This device or e-mail is not allowed to connect. Contact support.';
 const CERR={conflict:C409,limit:'Limit reached: ask the administrator to raise your limit',blocked:C403,invalid:'The server did not accept this e-mail address.',toomany:'Too many e-mails (at most 3 a day). Try again later.',mailfailed:'Email could not be sent, try again in a minute.'};
 const chServer=c=>c.channels===null||c.channels===undefined?'not asked (server without channels)':c.channelsSent?'stored, rev '+c.channels+(c.channelsV==2?' (v2)':''):'not stored yet';

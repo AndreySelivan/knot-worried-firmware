@@ -4,7 +4,7 @@ Firmware for the **Knot Worried monitor**: a small do-it-yourself box for a boat
 water, battery voltage, temperature and humidity, keeps a log of what happened, and sends it to your account on
 <https://boat.selivanoff.com> when it has internet. It keeps working and logging without internet.
 
-This repository holds the source code of firmware version **3.6.3**, its tests, and the tools to build and sign it.
+This repository holds the source code of firmware version **3.6.4**, its tests, and the tools to build and sign it.
 It is released under the MIT license (see `LICENSE`). The Knot Worried name and logo are not licensed under the MIT
 license.
 
@@ -60,8 +60,10 @@ How the code is organised: `docs/FIRMWARE_ARCHITECTURE.md` (Russian; an HTML cop
 decisions: `docs/DESIGN_NOTES.md` (Russian). Server protocol: `docs/SERVER_API.md`, log record types:
 `docs/EVENT_TYPES.json`, update file format: `docs/YMFW_FORMAT.md`.
 
-## What is new (3.6.1 to 3.6.3)
+## What is new (3.6.1 to 3.6.4)
 
+- **Knot Worried on the unit's page** (3.6.4). The unit's own page now says Knot Worried and uses the word boat
+  instead of yacht. No other changes.
 - **No false crash report** (3.6.3). An empty crash-dump area is no longer reported as an unreadable crash dump;
   3.6.2 could report one after a start without any crash.
 - **A broken settings storage no longer costs the Wi-Fi passwords and the device key** (3.6.3). When the storage with

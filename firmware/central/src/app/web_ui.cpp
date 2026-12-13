@@ -1099,7 +1099,7 @@ void handleCloudClaim() {
 void handleCloudUnlink() {
   if (server.arg("confirm") != "UNLINK") { sendText(400, "Type UNLINK to confirm."); return; }
   cloud::requestUnlink();
-  sendText(200, "Local link state erased. To remove the link on the server, remove this yacht on the website.");
+  sendText(200, "Local link state erased. To remove the link on the server, remove this boat on the website.");
 }
 
 void handleCloudSync() {

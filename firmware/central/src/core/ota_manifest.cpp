@@ -9,7 +9,7 @@ namespace yota {
 
 const char* rejectText(int32_t code) {
   switch (code) {
-    case REJ_FORMAT: return "not a Yacht Monitor update file";
+    case REJ_FORMAT: return "not a Knot Worried update file";
     case REJ_PROJECT: return "update file is for another device";
     case REJ_KEY: return "update file signed with an unknown key";
     case REJ_SIGNATURE: return "signature check failed";
