@@ -81,7 +81,7 @@ struct FakeServer : Transport {
   bool chStore = true;     // stores a received "chd"
   bool chV2 = false;       // channels v2 (D111): answers "ch_v":2 next to "ch_rev"
   std::string chRev;       // revision of the stored description
-  bool mailFails = false;  // 503 mail_failed
+  int mailStatus = 0;      // != 0: claim answers 502 (e-mail not sent) or 503 (e-mail not set up), empty body
   // 403 {"detail":...} (D102): on every request with the key / on claim only; "" = off. Body as given.
   std::string deny403, claim403;
   int claimStatus = 0;     // != 0: claim answers this status with claimBody
@@ -222,17 +222,16 @@ struct FakeServer : Transport {
       }
       if (resend && now < d.sentAt + 600) {
         r.status = 429;
-        r.body = "{\"status\":\"limit\",\"retry_after_s\":" + std::to_string(d.sentAt + 600 - now) + "}";
+        r.body = "{\"status\":\"limit\"}";  // the board looks at the status code only
         return r;
       }
       if (d.emails >= 3) {
         r.status = 429;
-        r.body = "{\"status\":\"limit\",\"retry_after_s\":3600}";
+        r.body = "{\"status\":\"limit\"}";
         return r;
       }
-      if (mailFails) {
-        r.status = 503;
-        r.body = "{\"status\":\"mail_failed\"}";
+      if (mailStatus) {
+        r.status = mailStatus;
         return r;
       }
       bool already = !resend && e == d.pendingEmail && now < d.sentAt + 600;
@@ -664,19 +663,26 @@ TEST(sync_heartbeat_linked_and_removed_on_the_website) {
   CHECK(r.cli.status(r.now).claim == Claim::Pending);
 }
 
-TEST(sync_claim_limit_mail_failed_and_resend) {
+TEST(sync_claim_limit_mail_and_resend) {
   Rig r;
   runSynced(r, 1);
-  r.srv.mailFails = true;
-  r.cli.requestClaim("owner@example.com");
-  runSynced(r, 1);
-  CHECK(r.cli.status(r.now).claimResult == ClaimResult::MailFailed);
-  CHECK(r.cli.status(r.now).claim == Claim::None);
-  r.srv.mailFails = false;
+  // 502: the e-mail did not go out. The board repeats the claim by itself after 60 s with the same address.
+  r.srv.mailStatus = 502;
   r.cli.requestClaim("owner@example.com");
   runSynced(r, 1);
   Status s = r.cli.status(r.now);
+  CHECK(s.claimResult == ClaimResult::MailNotSent);
+  CHECK(s.claim == Claim::None);
+  CHECK_EQ(s.claimRetryInS, 60u);
+  CHECK_EQ(s.retryInS, 0u);  // the register / log / heartbeat pause is not touched
+  CHECK_EQ(r.srv.count("/api/v1/device/claim"), 1u);
+  r.srv.mailStatus = 0;
+  runSynced(r, 60);
+  s = r.cli.status(r.now);
+  CHECK_EQ(r.srv.count("/api/v1/device/claim"), 2u);
   CHECK(s.claimResult == ClaimResult::Sent);
+  CHECK_EQ(s.claimRetryInS, 0u);
+  CHECK(r.srv.bodies.back() == "{\"email\":\"owner@example.com\"}");
   uint32_t first = s.claimSentAt;
   // Same address again within 10 minutes: the server says already_sent and keeps the first time.
   runSynced(r, 60);
@@ -684,22 +690,31 @@ TEST(sync_claim_limit_mail_failed_and_resend) {
   runSynced(r, 1);
   CHECK(r.cli.status(r.now).claimResult == ClaimResult::Sent);
   CHECK_EQ(r.cli.status(r.now).claimSentAt, first);
-  // Resend too early: 429 with the time to wait.
+  // Resend too early: 429, repeated by the board after 60, 120, 240 s ("resend" kept), then the window is over.
   CHECK(r.cli.requestClaim("", true) == ClaimResult::Queued);  // "" = the last address of this run
   runSynced(r, 1);
   s = r.cli.status(r.now);
   CHECK(s.claimResult == ClaimResult::TooMany);
-  CHECK(s.limitUntil > r.srv.now && s.limitUntil <= first + 600 + 2);
+  CHECK_EQ(s.claimRetryInS, 60u);
   CHECK(r.srv.bodies.back() == "{\"email\":\"owner@example.com\",\"resend\":true}");
-  // After 10 minutes the resend goes out.
+  size_t claims = r.srv.count("/api/v1/device/claim");
   runSynced(r, 600);
+  CHECK_EQ(r.srv.count("/api/v1/device/claim"), claims + 3);
+  for (size_t i = r.srv.paths.size(); i-- > 0;)  // the last repeat kept "resend"
+    if (r.srv.paths[i] == "/api/v1/device/claim") {
+      CHECK(r.srv.bodies[i] == "{\"email\":\"owner@example.com\",\"resend\":true}");
+      break;
+    }
+  CHECK(r.cli.status(r.now).claimResult == ClaimResult::TooMany);
+  // Pressed again: at once, not after the waiting repeat.
   r.cli.requestClaim("", true);
   runSynced(r, 1);
   s = r.cli.status(r.now);
+  CHECK_EQ(r.srv.count("/api/v1/device/claim"), claims + 4);
   CHECK(s.claimResult == ClaimResult::Sent);
   CHECK(s.claimSentAt > first);
-  CHECK_EQ(s.limitUntil, 0u);
-  // Daily limit (3 e-mails): 429 with retry_after_s.
+  CHECK_EQ(s.claimRetryInS, 0u);
+  // Daily limit (3 e-mails): 429, repeated on the schedule.
   runSynced(r, 601);
   r.cli.requestClaim("other@example.com");
   runSynced(r, 1);
@@ -708,7 +723,13 @@ TEST(sync_claim_limit_mail_failed_and_resend) {
   runSynced(r, 1);
   s = r.cli.status(r.now);
   CHECK(s.claimResult == ClaimResult::TooMany);
-  CHECK(s.limitUntil >= r.srv.now + 3600 && s.limitUntil <= r.srv.now + 3601);  // device clock may be 1 s ahead
+  CHECK_EQ(s.claimRetryInS, 60u);
+  // Unlink ends the waiting repeat.
+  claims = r.srv.count("/api/v1/device/claim");
+  r.cli.unlink();
+  runSynced(r, 120);
+  CHECK_EQ(r.srv.count("/api/v1/device/claim"), claims);
+  CHECK_EQ(r.cli.status(r.now).claimRetryInS, 0u);
   // Resend with nothing sent in this run (after a restart) is refused locally.
   r.cli = SyncClient();
   r.begin();
@@ -1322,13 +1343,18 @@ TEST(sync_other_403_still_registers_again_with_back_off) {
   }
 }
 
-TEST(sync_claim_409_429_503_answers) {
-  struct Case { int status; const char* body; ClaimResult want; bool backoff; };
+TEST(sync_claim_409_429_502_503_answers) {
+  // By the status code only: the bodies below (and an empty one) do not change the result.
+  struct Case { int status; const char* body; ClaimResult want; bool repeat; };
   const Case cases[] = {
       {409, "{\"error\":\"linked\"}", ClaimResult::Conflict, false},
-      {429, "{\"status\":\"limit\",\"retry_after_s\":120}", ClaimResult::TooMany, false},
-      {503, "{\"status\":\"mail_failed\"}", ClaimResult::MailFailed, false},
-      {503, "{\"detail\":\"Service Unavailable\"}", ClaimResult::Failed, true},
+      {409, "", ClaimResult::Conflict, false},
+      {429, "{\"status\":\"limit\"}", ClaimResult::TooMany, true},
+      {429, "", ClaimResult::TooMany, true},
+      {502, "{\"detail\":\"Bad Gateway\"}", ClaimResult::MailNotSent, true},
+      {502, "", ClaimResult::MailNotSent, true},
+      {503, "{\"detail\":\"Service Unavailable\"}", ClaimResult::MailNotSetUp, true},
+      {503, "{\"status\":\"email_sent\"}", ClaimResult::MailNotSetUp, true},
   };
   for (const Case& c : cases) {
     Rig r;
@@ -1342,15 +1368,218 @@ TEST(sync_claim_409_429_503_answers) {
     CHECK(s.claimResult == c.want);
     CHECK_EQ(s.lastStatus, c.status);
     CHECK(s.registered && !s.blocked);
-    CHECK_EQ(s.connected, !c.backoff);
-    CHECK_EQ(s.retryInS, c.backoff ? 60u : 0u);
-    CHECK_EQ(countEvents(ylog::EV_SERVER_LOST), c.backoff ? 1u : 0u);
+    CHECK(s.connected);         // the server answered
+    CHECK_EQ(s.retryInS, 0u);   // the register / log / heartbeat pause is not touched
+    CHECK_EQ(s.claimRetryInS, c.repeat ? 60u : 0u);
+    CHECK_EQ(countEvents(ylog::EV_SERVER_LOST), 0u);
     CHECK_EQ(countEvents(ylog::EV_SERVER_BLOCKED), 0u);
-    if (c.status == 429) CHECK(s.limitUntil > 0);
-    r.run(120);
+    // The log still goes out while the claim waits.
+    r.add(5);
+    r.run(59);
+    CHECK_EQ(r.log.stats().unsent, 0u);
+    CHECK_EQ(r.srv.count("/api/v1/device/claim"), 1u);
+    r.run(1);
+    CHECK_EQ(r.srv.count("/api/v1/device/claim"), c.repeat ? 2u : 1u);
+    if (c.repeat) {
+      CHECK(r.srv.bodies.back() == "{\"email\":\"owner@example.com\"}");
+      CHECK_EQ(r.cli.status(r.now).claimRetryInS, 120u);
+      r.srv.claimStatus = 0;  // the next repeat is accepted
+      r.run(120);
+      s = r.cli.status(r.now);
+      CHECK(s.claimResult == ClaimResult::Sent);
+      CHECK_EQ(s.claimRetryInS, 0u);
+      CHECK_EQ(r.srv.count("/api/v1/device/claim"), 3u);
+    }
+    r.run(3600);
     CHECK_EQ(r.srv.count("/api/v1/device/register"), reg);  // never a new registration
-    CHECK_EQ(r.srv.count("/api/v1/device/claim"), 1u);      // the claim is not repeated by itself
+    CHECK_EQ(r.srv.count("/api/v1/device/claim"), c.repeat ? 3u : 1u);  // nothing more after the final answer
   }
+}
+
+// The present server answers a claim with {"status":"email_sent"} only: email_masked and sent_at are optional.
+TEST(sync_claim_200_with_status_only) {
+  Rig r;
+  runSynced(r, 62);
+  r.srv.claimStatus = 200;
+  r.srv.claimBody = "{\"status\":\"email_sent\"}";
+  r.cli.requestClaim("owner@example.com");
+  LinkInput in = r.good();
+  r.run(1);
+  in.utc = 1700000000u + (uint32_t)(r.now / 1000);
+  r.dev().pendingEmail = "owner@example.com";  // the server knows the e-mail went out: heartbeats say claim_pending
+  Status s = r.cli.status(r.now);
+  CHECK(s.claimResult == ClaimResult::Sent);
+  CHECK(s.claim == Claim::Pending);
+  CHECK(!strcmp(s.email, "o***@example.com"));      // masked on the board
+  CHECK(!strcmp(s.sentTo, "owner@example.com"));    // as typed, for the page
+  CHECK_EQ(s.claimSentAt, in.utc);                 // the board's own time
+  CHECK(s.connected && s.lastStatus == 200);
+  CHECK_EQ(s.claimRetryInS, 0u);
+  CHECK_EQ(s.retryInS, 0u);
+  CHECK_EQ(countEvents(ylog::EV_SERVER_LOST), 0u);
+  size_t hb = r.srv.count("/api/v1/device/heartbeat");
+  r.run(1);
+  CHECK_EQ(r.srv.count("/api/v1/device/heartbeat"), hb + 1);  // a heartbeat at once after the claim
+  r.run(3600);
+  CHECK_EQ(r.srv.count("/api/v1/device/claim"), 1u);          // no repeat
+  // Kept over a restart: the masked address and the time.
+  r.cli = SyncClient();
+  r.begin();
+  s = r.cli.status(r.now);
+  CHECK(s.claim == Claim::Pending);
+  CHECK(!strcmp(s.email, "o***@example.com"));
+  CHECK_EQ(s.claimSentAt, in.utc);
+  // 200 without "email_sent" is not a success.
+  Rig r2;
+  runSynced(r2, 62);
+  r2.srv.claimStatus = 200;
+  r2.srv.claimBody = "{}";
+  r2.cli.requestClaim("owner@example.com");
+  r2.run(1);
+  CHECK(r2.cli.status(r2.now).claimResult == ClaimResult::Failed);
+  CHECK(r2.cli.status(r2.now).claim == Claim::None);
+}
+
+// Claim with no answer at all (network error -1, timeout while reading -4): repeated on the claim schedule like
+// 429 / 502 / 503; the connection counts as lost (event) and the shared pause starts as for any request.
+TEST(sync_claim_no_answer_repeats) {
+  const int errs[] = {-1, -4};
+  for (int e : errs) {
+    Rig r;
+    runSynced(r, 62);
+    size_t reg = r.srv.count("/api/v1/device/register");
+    r.srv.claimStatus = e;  // only the claim gets no answer
+    r.cli.requestClaim("owner@example.com");
+    r.run(1);
+    Status s = r.cli.status(r.now);
+    CHECK(s.claimResult == ClaimResult::NoServer);
+    CHECK_EQ(s.lastStatus, e);
+    CHECK(!s.connected);
+    CHECK_EQ(countEvents(ylog::EV_SERVER_LOST), 1u);
+    CHECK_EQ(s.claimRetryInS, 60u);
+    CHECK_EQ(s.retryInS, 60u);  // the shared pause, as for any request without an answer
+    r.run(59);
+    CHECK_EQ(r.srv.count("/api/v1/device/claim"), 1u);
+    r.run(1);
+    CHECK_EQ(r.srv.count("/api/v1/device/claim"), 2u);
+    CHECK(r.srv.bodies.back() == "{\"email\":\"owner@example.com\"}");
+    CHECK_EQ(r.cli.status(r.now).claimRetryInS, 120u);
+    r.srv.claimStatus = 0;  // the network is back
+    r.run(120);
+    s = r.cli.status(r.now);
+    CHECK(s.claimResult == ClaimResult::Sent);
+    CHECK(s.connected);
+    CHECK_EQ(s.claimRetryInS, 0u);
+    CHECK_EQ(r.srv.count("/api/v1/device/claim"), 3u);
+    r.run(3600);
+    CHECK_EQ(r.srv.count("/api/v1/device/claim"), 3u);
+    CHECK_EQ(r.srv.count("/api/v1/device/register"), reg);
+  }
+}
+
+// The whole server unreachable: the claim keeps its own schedule (not the shared pause) and goes out when it is back.
+TEST(sync_claim_repeats_while_server_down) {
+  Rig r;
+  runSynced(r, 62);
+  r.srv.down = -1;
+  r.cli.requestClaim("owner@example.com");
+  r.run(1);
+  CHECK(r.cli.status(r.now).claimResult == ClaimResult::NoServer);
+  r.run(60);
+  CHECK_EQ(r.srv.count("/api/v1/device/claim"), 2u);
+  CHECK(r.cli.status(r.now).claimResult == ClaimResult::NoServer);
+  r.srv.down = 0;
+  r.run(120);
+  CHECK_EQ(r.srv.count("/api/v1/device/claim"), 3u);
+  CHECK(r.cli.status(r.now).claimResult == ClaimResult::Sent);
+}
+
+// One schedule for every repeat reason (503, no answer, 502 keep doubling); any other answer ends the repeats:
+// 400 / 422 / 403 / 401 / 404 / 500 and a failed register.
+TEST(sync_claim_repeat_reasons_share_schedule_and_others_end_it) {
+  {
+    Rig r;
+    runSynced(r, 62);
+    r.srv.claimStatus = 503;
+    r.cli.requestClaim("owner@example.com");
+    r.run(1);
+    CHECK_EQ(r.cli.status(r.now).claimRetryInS, 60u);
+    r.srv.claimStatus = -1;
+    r.run(60);
+    CHECK(r.cli.status(r.now).claimResult == ClaimResult::NoServer);
+    CHECK_EQ(r.cli.status(r.now).claimRetryInS, 120u);
+    r.srv.claimStatus = 502;
+    r.run(120);
+    CHECK(r.cli.status(r.now).claimResult == ClaimResult::MailNotSent);
+    CHECK_EQ(r.cli.status(r.now).claimRetryInS, 240u);
+    CHECK_EQ(r.srv.count("/api/v1/device/claim"), 3u);
+  }
+  struct End { int status; const char* body; ClaimResult want; };
+  const End ends[] = {
+      {400, "", ClaimResult::Invalid},
+      {422, "", ClaimResult::Invalid},
+      {403, "{\"detail\":\"Limit reached\"}", ClaimResult::Limit},
+      {403, "{\"detail\":\"Not available\"}", ClaimResult::Blocked},
+      {403, "", ClaimResult::Failed},
+      {401, "", ClaimResult::Failed},
+      {404, "", ClaimResult::Failed},
+      {500, "", ClaimResult::Failed},
+  };
+  for (const End& c : ends) {
+    Rig r;
+    runSynced(r, 62);
+    r.srv.claimStatus = -1;  // first a repeat is waiting
+    r.cli.requestClaim("owner@example.com");
+    r.run(1);
+    CHECK(r.cli.status(r.now).claimResult == ClaimResult::NoServer);
+    r.srv.claimStatus = c.status;
+    r.srv.claimBody = c.body;
+    r.run(60);
+    CHECK_EQ(r.srv.count("/api/v1/device/claim"), 2u);
+    Status s = r.cli.status(r.now);
+    CHECK(s.claimResult == c.want);
+    CHECK_EQ(s.claimRetryInS, 0u);
+    r.srv.claimStatus = 0;
+    r.srv.claimBody.clear();
+    r.srv.deny403.clear();
+    r.run(4000);
+    CHECK_EQ(r.srv.count("/api/v1/device/claim"), 2u);  // no repeat after it
+  }
+  {
+    // Pressed while not registered: a failed register ends the claim (as before), without a repeat.
+    Rig r;
+    r.srv.down = 503;
+    r.cli.requestClaim("owner@example.com");
+    r.run(1);
+    Status s = r.cli.status(r.now);
+    CHECK(s.claimResult == ClaimResult::Failed);
+    CHECK_EQ(s.claimRetryInS, 0u);
+    r.srv.down = 0;
+    r.run(4000);
+    CHECK_EQ(r.srv.count("/api/v1/device/claim"), 0u);
+  }
+}
+
+// Claim repeats after 429 / 502 / 503: 1, 2, 4, 8, 16, 30, 30 min after each answer.
+TEST(sync_claim_repeat_schedule) {
+  Rig r;
+  runSynced(r, 62);
+  r.srv.claimStatus = 503;
+  r.cli.requestClaim("owner@example.com");
+  std::vector<uint64_t> at;
+  size_t seen = 0;
+  for (uint32_t i = 0; i < 2 * 3600 + 3000 && at.size() < 8; ++i) {
+    r.run(1);
+    size_t n = r.srv.count("/api/v1/device/claim");
+    if (n != seen) {
+      seen = n;
+      at.push_back(r.now);
+    }
+  }
+  CHECK_EQ(at.size(), 8u);
+  const uint64_t want[] = {60, 120, 240, 480, 960, 1800, 1800};
+  for (size_t i = 0; i + 1 < at.size() && i < 7; ++i) CHECK_EQ((at[i + 1] - at[i]) / 1000, want[i]);
+  CHECK(r.cli.status(r.now).claimResult == ClaimResult::MailNotSetUp);
 }
 
 // D107: temp_c is T1; without any DS18B20 the SHT31 enclosure temperature goes there.

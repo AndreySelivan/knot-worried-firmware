@@ -1073,14 +1073,16 @@ void handleSimPost() {
 void handleCloudGet() {
   ysync::Status s = cloud::status();
   static const char* kClaim[] = {"none", "pending", "linked"};
-  static const char* kResult[] = {"idle",    "queued",     "sent",   "conflict", "invalid",
-                                  "toomany", "mailfailed", "failed", "limit",    "blocked"};  // ysync::ClaimResult order
+  static const char* kResult[] = {"idle",    "queued",      "sent",   "conflict", "invalid", "toomany",
+                                  "mailnotsent", "failed", "limit",    "blocked", "mailoff",
+                                  "noserver"};  // ysync::ClaimResult order
   String j = "{\"server\":" + q(cloud::serverUrl()) + ",\"deviceId\":" + q(s.deviceId) +
              ",\"sync\":" + b(cloud::syncEnabled()) + ",\"conflict\":" + b(s.conflict) + ",\"blocked\":" + b(s.blocked) +
              ",\"serverTimeUtc\":" + String(s.serverTimeUtc) + ",\"claimSentAt\":" + String(s.claimSentAt) + ",\"registered\":" + b(s.registered) + ",\"claim\":\"" + kClaim[(int)s.claim] + "\",\"email\":" +
              q(s.email) + ",\"sentTo\":" + q(s.sentTo) + ",\"heartbeatS\":" + String(s.heartbeatEveryS) + ",\"connected\":" + b(s.connected) + ",\"goodLink\":" + b(s.goodLink) +
              ",\"lastSendUtc\":" + String(s.lastSendUtc) + ",\"unsent\":" + String(s.unsent) +
-             ",\"retryInS\":" + String(s.retryInS) + ",\"lastStatus\":" + String(s.lastStatus) +
+             ",\"retryInS\":" + String(s.retryInS) + ",\"claimRetryInS\":" + String(s.claimRetryInS) +
+             ",\"lastStatus\":" + String(s.lastStatus) +
              ",\"claimResult\":\"" + kResult[(int)s.claimResult] + "\",\"channels\":" +
              (s.channels ? q(s.channelsRev) : String("null")) + ",\"channelsSent\":" + b(s.channelsSent) + ",\"channelsV\":" + String(s.channelsV) + "}";
   sendJson(j);

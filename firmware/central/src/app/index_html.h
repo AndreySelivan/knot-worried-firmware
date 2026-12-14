@@ -354,10 +354,15 @@ function saveLogPct(){act('lMsg',async()=>{const t=await post('/api/log/settings
 function clearLog(){act('clrMsg',async()=>{const t=await post('/api/log/clear',{confirm:$('clrWord').value.trim()});$('clrWord').value='';logStats();return t})}
 const C409='already linked to another account: remove this boat on the website first';
 const C403='This device or e-mail is not allowed to connect. Contact support.';
-const CERR={conflict:C409,limit:'Limit reached: ask the administrator to raise your limit',blocked:C403,invalid:'The server did not accept this e-mail address.',toomany:'Too many e-mails (at most 3 a day). Try again later.',mailfailed:'Email could not be sent, try again in a minute.'};
+const CERR={conflict:C409,limit:'Limit reached: ask the administrator to raise your limit',blocked:C403,invalid:'The server did not accept this e-mail address.'};
+const CRETRY={toomany:'Too many e-mails for now. The board will try again by itself.',mailnotsent:'The e-mail could not be sent. The board will try again by itself.',mailoff:'E-mail is not set up on the server: the problem is on the server side, not on this board. The board will keep trying; tell the server administrator.',noserver:'No connection to the server. The board will try again by itself.'};
 const chServer=c=>c.channels===null||c.channels===undefined?'not asked (server without channels)':c.channelsSent?'stored, rev '+c.channels+(c.channelsV==2?' (v2)':''):'not stored yet';
-let cTimer=0,cLast=null,cBusy=false,cEdited=false,cErr='';
-function cRes(c){if(cBusy&&c.claimResult!='queued'){cBusy=false;if(c.claimResult=='sent'){cEdited=false;cErr=''}else cErr=CERR[c.claimResult]||('Could not reach the server'+(c.lastStatus?' (answer '+c.lastStatus+')':'')+'. Try again later.')}}
+let cTimer=0,cLast=null,cBusy=false,cEdited=false,cErr='',cRetry=false;
+function cAns(c){if(c.claimResult=='sent'){cEdited=false;cErr=''}else cErr=CERR[c.claimResult]||('Could not reach the server'+(c.lastStatus?' (answer '+c.lastStatus+')':'')+'. Try again later.')}
+// 429 / 502 / 503 / no answer on claim: the board repeats it by itself; the hint stays until its final answer (then shown as usual).
+function cRes(c){const r=c.claimResult,w=r in CRETRY,was=cRetry;
+if(cBusy&&r!='queued'){cBusy=false;cAns(c)}else if(!cBusy&&was&&!w&&r!='queued'){if(r=='idle')cErr='';else cAns(c)}
+cRetry=w&&!cBusy;if(cRetry)cErr=CRETRY[r]+(c.claimRetryInS?' Next try in '+dur(c.claimRetryInS)+'.':'')}
 function cState(c){return !c.sync?'Sending off':c.blocked?C403:c.conflict?C409:!c.registered?'Not registered yet':'Registered'}
 function cBtn(){const c=cLast;$('cLink').disabled=cBusy||!!(c&&c.claim=='pending'&&!cEdited)}
 function cShow(){const c=cLast;if(!c)return;

@@ -1,7 +1,7 @@
 # Knot Worried: build your own
 
 How to build a Knot Worried monitor from off-the-shelf modules and install the official firmware from a web
-browser. It applies to firmware 3.5.7 and newer. The pin numbers and the wiring are in
+browser. It applies to the current firmware, the one the installer offers. The pin numbers and the wiring are in
 the [wiring guide](/wiring).
 
 ## 1. Supported hardware
@@ -118,8 +118,6 @@ Up to 8 sensors on one line; T1 is the one with the lowest ROM code.
 
 ## 3. Install the firmware from a browser
 
-### Main way: the install page
-
 1. Use **Chrome or Edge on a computer** (they have Web Serial; phones, Safari and Firefox do not).
 2. Connect the board by USB. Either USB port of the DevKit works.
 3. Open <https://boat.selivanoff.com/downloads>, find the **Firmware** block and press **Get the installer**.
@@ -132,28 +130,6 @@ Up to 8 sensors on one line; T1 is the one with the lowest ROM code.
    success (about a minute).
 5. If the board is not found, hold **BOOT**, press and release **RESET**, then release BOOT (download mode) and
    press **Install** again. After installing, press **RESET** (or unplug and plug the board back in).
-
-### Fallback: Espressif's web flasher or esptool
-
-For other browsers or an older version. You need the factory image of that version: download it from
-`https://boat.selivanoff.com/flash/firmware/<version>.bin` (it is the file the release script names
-`yacht-monitor-<version>.factory.bin`). It holds the bootloader, the partition table, the boot selector and the
-application in one file that is written from address **0x0**. Its application is byte for byte the signed release.
-
-1. Open Espressif's web flasher: <https://espressif.github.io/esptool-js/> (it also needs Web Serial: desktop
-   Chrome or Edge; in any other browser use esptool below).
-2. Connect the board by USB (download mode as above if it is not found).
-3. Baud rate 921600 (or 115200 if it fails) → **Connect** → pick the port.
-4. **Erase Flash** (recommended for a new board; it removes anything left from other firmware).
-5. Flash Address **0x0**, choose the downloaded `<version>.bin` → **Program**. It takes about a minute.
-6. Press **RESET** (or unplug and plug the board back in).
-
-The same from a terminal with esptool (any computer with Python, no browser needed):
-
-```
-esptool --chip esp32s3 --port <PORT> erase-flash
-esptool --chip esp32s3 --port <PORT> --baud 921600 write-flash 0x0 <version>.bin
-```
 
 ## 4. First start
 
@@ -197,7 +173,7 @@ current owner first. **Unlink** (type `UNLINK`) forgets the link on the unit.
 - Only files signed with a key built into the firmware the unit runs (`firmware/central/src/app/ota_keys.h`) are
   accepted; the official firmware carries only the project's release key.
 - Firmware you build yourself can always be installed by USB: with `arduino-cli upload`, esptool, or Espressif's
-  web flasher in the browser (section 3, fallback). Through the unit's page (**Update** screen) it installs only
+  web flasher in the browser. Through the unit's page (**Update** screen) it installs only
   if it is signed with your own key and that key is in `ota_keys.h` of the firmware on the unit
   (`docs/KEYS.md`). A build with your own key does not take updates from the official server.
 
@@ -207,15 +183,15 @@ current owner first. **Unlink** (type `UNLINK`) forgets the link on the unit.
   the access point password and the link state. The log, the device id and key, sensor settings and calibration stay.
 - **Clear journal (new installation)** on the Log screen (type `CLEAR`): deletes every log record and starts a new
   epoch on the server; sensor values are written again as first ones. Settings, networks and the link stay.
-- **Erase Flash** in the web flasher removes everything, including the device key: the unit becomes a new device for
-  the server and has to be linked again (the old boat deleted on the site first).
+- **Installing again from the install page** (**Erase device** is on) removes everything, including the device key:
+  the unit becomes a new device for the server and has to be linked again (the old boat deleted on the site first).
 
 ## 8. Limitations
 
 - ESP32-S3 N16R8 only (16 MB flash, 8 MB OPI PSRAM). The partition table is fixed: two 3 MB application slots,
   about 10 MB for the log.
 - Wi-Fi 2.4 GHz, WPA2/open networks; no marina captive portals, no Ethernet, no cellular.
-- Settings can be changed only from the unit's own page opened by its IP address (since 3.5.9): requests from other
+- Settings can be changed only from the unit's own page opened by its IP address: requests from other
   web sites, or through a host name, are refused.
 - The page is English only and has no login: anyone on the boat network or the access point can open it. Set an
   access point password and keep the boat network private.

@@ -376,7 +376,10 @@ Op SyncClient::tick(uint64_t nowMs, const LinkInput& in) {
   bool good = goodLink(nowMs, in);
   // Every request needs the station, a resolvable server and confirmed time (TLS checks dates too).
   if (!in.staConnected || !in.internet || (in.timeTrust != 1 && in.timeTrust != 2)) return Op::None;
-  if (claimEmail_[0]) return registered_ ? doClaim(nowMs, in) : doRegister(nowMs, in);  // the owner waits
+  // The owner waits: a claim goes out at once; a repeat (after 429 / 502 / 503 / no answer) waits for its own
+  // schedule only.
+  if (claimEmail_[0] && (!claimRetry_ || nowMs >= claimRetryAtMs_))
+    return registered_ ? doClaim(nowMs, in) : doRegister(nowMs, in);
   // Link state right after the button / "Check now"; while blocked only the Link button skips the 6-hour wait.
   if (hbNow_ && registered_ && !blocked_) return doHeartbeat(nowMs, in);
   if (nowMs < retryAtMs_) return Op::None;
@@ -399,14 +402,14 @@ Op SyncClient::doRegister(uint64_t nowMs, const LinkInput&) {
   } else if (blockedAnswer(nowMs, r)) {
     conflict_ = false;
     if (claimEmail_[0]) {
-      ycred::CredStore::wipe(claimEmail_, sizeof(claimEmail_));
+      endClaim();
       claimResult_ = ClaimResult::Blocked;
     }
   } else {
     conflict_ = r.status == 409;  // linked to an account with another key: the owner removes the yacht first
     fail(nowMs, r.status == 200 ? -2 : r.status, false);
     if (claimEmail_[0]) {  // the owner's claim cannot go out now
-      ycred::CredStore::wipe(claimEmail_, sizeof(claimEmail_));
+      endClaim();
       claimResult_ = conflict_ ? ClaimResult::Conflict : ClaimResult::Failed;
     }
   }
@@ -425,7 +428,6 @@ Op SyncClient::doClaim(uint64_t nowMs, const LinkInput& in) {
     if (jsonString(r.body, "email_masked", e) && !e.empty()) copy(email_, sizeof(email_), e.c_str());
     else maskEmail(claimEmail_, email_, sizeof(email_));
     claimSentAt_ = jsonU32(r.body, "sent_at", v) && v ? v : in.utc;  // already_sent: the time of the first one
-    limitUntil_ = 0;
     copy(lastEmail_, sizeof(lastEmail_), claimEmail_);
     saveClaim();
     hbNow_ = true;
@@ -436,13 +438,23 @@ Op SyncClient::doClaim(uint64_t nowMs, const LinkInput& in) {
   } else if (r.status == 409) {
     ok(nowMs, r.status);  // the server answered
     claimResult_ = ClaimResult::Conflict;
-  } else if (r.status == 429) {
+  } else if (r.status == 429 || r.status == 502 || r.status == 503) {
+    // By the status code only, the body is not read: 429 too many e-mails, 502 the e-mail did not go out,
+    // 503 e-mail is not set up on the server. The server answered; the claim is repeated on its own schedule
+    // (1, 2, 4 … 30 min) with the same address; the register / log / heartbeat pause is not touched.
     ok(nowMs, r.status);
-    claimResult_ = ClaimResult::TooMany;
-    limitUntil_ = jsonU32(r.body, "retry_after_s", v) ? in.utc + v : 0;
-  } else if (r.status == 503 && jsonString(r.body, "status", st) && st == "mail_failed") {
-    ok(nowMs, r.status);
-    claimResult_ = ClaimResult::MailFailed;
+    claimResult_ = r.status == 429 ? ClaimResult::TooMany
+                   : r.status == 502 ? ClaimResult::MailNotSent
+                                     : ClaimResult::MailNotSetUp;
+    repeatClaim(nowMs);
+    return Op::Claim;  // the address and "resend" stay for the repeat
+  } else if (r.status < 0) {
+    // No answer at all (network error, timeout): the connection is lost as for any request (event, shared pause),
+    // and the claim is repeated on its own schedule like after 429 / 502 / 503.
+    fail(nowMs, r.status);
+    claimResult_ = ClaimResult::NoServer;
+    repeatClaim(nowMs);
+    return Op::Claim;
   } else if (r.status == 400 || r.status == 422) {
     ok(nowMs, r.status);
     claimResult_ = ClaimResult::Invalid;
@@ -456,9 +468,23 @@ Op SyncClient::doClaim(uint64_t nowMs, const LinkInput& in) {
     fail(nowMs, r.status == 200 ? -2 : r.status);
     claimResult_ = ClaimResult::Failed;
   }
+  endClaim();
+  return Op::Claim;
+}
+
+void SyncClient::repeatClaim(uint64_t nowMs) {
+  claimBackoffMs_ = claimBackoffMs_ ? (claimBackoffMs_ * 2 > kBackoffMaxMs ? kBackoffMaxMs : claimBackoffMs_ * 2)
+                                    : kBackoffFirstMs;
+  claimRetryAtMs_ = nowMs + claimBackoffMs_;
+  claimRetry_ = true;
+}
+
+void SyncClient::endClaim() {
   ycred::CredStore::wipe(claimEmail_, sizeof(claimEmail_));
   resend_ = false;
-  return Op::Claim;
+  claimRetry_ = false;
+  claimRetryAtMs_ = 0;
+  claimBackoffMs_ = 0;
 }
 
 Op SyncClient::doBatch(uint64_t nowMs, const LinkInput& in) {
@@ -760,16 +786,18 @@ ClaimResult SyncClient::requestClaim(const char* email, bool resend) {
   if (!validEmail(email)) return claimResult_ = ClaimResult::Invalid;
   copy(claimEmail_, sizeof(claimEmail_), email);
   resend_ = resend;
+  claimRetry_ = false;  // pressed again: at once, a fresh schedule
+  claimRetryAtMs_ = 0;
+  claimBackoffMs_ = 0;
   return claimResult_ = ClaimResult::Queued;
 }
 
 bool SyncClient::unlink() {
-  ycred::CredStore::wipe(claimEmail_, sizeof(claimEmail_));
+  endClaim();
   ycred::CredStore::wipe(lastEmail_, sizeof(lastEmail_));
   claim_ = Claim::None;
   email_[0] = 0;
   claimSentAt_ = 0;
-  limitUntil_ = 0;
   claimResult_ = ClaimResult::Idle;
   clickSet_ = false;
   fastArmed_ = false;
@@ -792,7 +820,7 @@ Status SyncClient::status(uint64_t nowMs) const {
   copy(s.deviceId, sizeof(s.deviceId), id_);
   s.serverTimeUtc = serverTime_;
   s.claimSentAt = claimSentAt_;
-  s.limitUntil = limitUntil_;
+  s.claimRetryInS = claimRetry_ && claimRetryAtMs_ > nowMs ? (uint32_t)((claimRetryAtMs_ - nowMs + 999) / 1000) : 0;
   s.connected = connected_;
   s.goodLink = goodTiming_ && nowMs - goodSinceMs_ >= kGoodForMs;
   s.lastSendUtc = lastSendUtc_;

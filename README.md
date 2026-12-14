@@ -4,7 +4,7 @@ Firmware for the **Knot Worried monitor**: a small do-it-yourself box for a boat
 water, battery voltage, temperature and humidity, keeps a log of what happened, and sends it to your account on
 <https://boat.selivanoff.com> when it has internet. It keeps working and logging without internet.
 
-This repository holds the source code of firmware version **3.6.4**, its tests, and the tools to build and sign it.
+This repository holds the source code of firmware version **3.6.5**, its tests, and the tools to build and sign it.
 It is released under the MIT license (see `LICENSE`). The Knot Worried name and logo are not licensed under the MIT
 license.
 
@@ -60,8 +60,14 @@ How the code is organised: `docs/FIRMWARE_ARCHITECTURE.md` (Russian; an HTML cop
 decisions: `docs/DESIGN_NOTES.md` (Russian). Server protocol: `docs/SERVER_API.md`, log record types:
 `docs/EVENT_TYPES.json`, update file format: `docs/YMFW_FORMAT.md`.
 
-## What is new (3.6.1 to 3.6.4)
+## What is new (3.6.1 to 3.6.5)
 
+- **Linking by e-mail tries again by itself** (3.6.5). When the server cannot send the link e-mail right now (too many
+  e-mails, the e-mail did not go out, e-mail is not set up on the server) or does not answer at all, the unit sends
+  the request again by itself after 1, 2, 4, 8, 16 and then every 30 minutes. The Cloud screen says so and shows
+  when the next try is; when e-mail is not set up on the server, it says that the problem is on the server side.
+  Pressing **Link this device** again sends at once; **Unlink** or a restart stops the repeats. The log and the
+  heartbeat go on meanwhile. Nothing stored changes its format.
 - **Knot Worried on the unit's page** (3.6.4). The unit's own page now says Knot Worried and uses the word boat
   instead of yacht. No other changes.
 - **No false crash report** (3.6.3). An empty crash-dump area is no longer reported as an unreadable crash dump;
@@ -204,6 +210,7 @@ It also asks `pool.ntp.org` for the time.
 - The address is set in the code: `kDefaultUrl` in `firmware/central/src/core/sync_client.h`. To use another server,
   change it there and rebuild. The other server must speak the protocol in `docs/SERVER_API.md` and have a certificate
   from a public certificate authority.
+- The requests the unit sends to the server, in English, with examples: `docs/public/DEVICE_API.md`.
 - There is no setting for it on the page or in the release serial console. (The firmware also reads an optional
   stored value `srv_url` in the `ym-net` settings namespace that overrides the default when it starts, but the firmware
   itself provides no way to set it.)

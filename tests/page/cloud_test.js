@@ -45,17 +45,33 @@ check(!E('cLink').disabled,'typing enables');
 // Errors: button active again, message shown.
 cLast=mk({});cEdited=true;cErr=CERR.conflict;E('cEmail').value='owner@example.com';cShow();
 check(!E('cLink').disabled&&E('cMsg').textContent==C409,'409 message, button active');
-cErr=CERR.mailfailed;cShow();
-check(E('cMsg').textContent=='Email could not be sent, try again in a minute.','mail_failed message');
 // Server answers to the Link button (D102): the text for each claimResult.
 function answer(o){cBusy=true;cErr='';cRes(mk(o));cShow();return E('cMsg').textContent}
 check(answer({claimResult:'limit',lastStatus:403})=='Limit reached: ask the administrator to raise your limit'&&!cBusy&&!E('cLink').disabled,'403 Limit reached message, button active');
 check(answer({claimResult:'blocked',lastStatus:403})=='This device or e-mail is not allowed to connect. Contact support.'&&!E('cLink').disabled,'403 Not available message');
 check(answer({claimResult:'failed',lastStatus:403})=='Could not reach the server (answer 403). Try again later.','other 403: general message');
 check(answer({claimResult:'conflict',lastStatus:409})==C409,'409 message');
-check(answer({claimResult:'toomany',lastStatus:429})=='Too many e-mails (at most 3 a day). Try again later.','429 message');
-check(answer({claimResult:'mailfailed',lastStatus:503})=='Email could not be sent, try again in a minute.','503 mail_failed message');
-check(answer({claimResult:'failed',lastStatus:503})=='Could not reach the server (answer 503). Try again later.','other 503: general message');
+// 429 / 502 / 503: the board repeats the claim by itself; the hint names the next try; 503 points at the server.
+check(answer({claimResult:'toomany',lastStatus:429,claimRetryInS:60})=='Too many e-mails for now. The board will try again by itself. Next try in 1 min 0 s.'&&!E('cLink').disabled,'429: repeat hint, button active');
+check(answer({claimResult:'mailnotsent',lastStatus:502,claimRetryInS:120})=='The e-mail could not be sent. The board will try again by itself. Next try in 2 min 0 s.','502: repeat hint');
+var m503=answer({claimResult:'mailoff',lastStatus:503,claimRetryInS:60});
+check(m503.indexOf('the problem is on the server side, not on this board')>0&&m503.indexOf('Next try in 1 min 0 s.')>0,'503: server-side hint');
+check(answer({claimResult:'noserver',lastStatus:-1,claimRetryInS:60})=='No connection to the server. The board will try again by itself. Next try in 1 min 0 s.'&&!E('cLink').disabled,'no answer: repeat hint');
+check(answer({claimResult:'failed',lastStatus:500})=='Could not reach the server (answer 500). Try again later.','other 5xx: general message');
+// While the board repeats: the countdown follows the board; the final answer replaces the hint without a click.
+cBusy=false;cErr='';cRetry=false;
+cRes(mk({claimResult:'mailoff',lastStatus:503,claimRetryInS:30}));cShow();
+check(E('cMsg').textContent.indexOf('Next try in 30 s.')>0,'repeat countdown without a click');
+cRes(mk({claim:'pending',email:'o***@example.com',claimResult:'sent'}));cShow();
+check(E('cMsg').textContent==''&&!cRetry,'repeat accepted: hint gone');
+cRes(mk({claimResult:'toomany',lastStatus:429,claimRetryInS:60}));cRes(mk({claimResult:'conflict',lastStatus:409}));cShow();
+check(E('cMsg').textContent==C409,'repeat ends in 409: its message');
+cRes(mk({claimResult:'noserver',lastStatus:-1,claimRetryInS:120}));cShow();
+check(E('cMsg').textContent=='No connection to the server. The board will try again by itself. Next try in 2 min 0 s.','no answer during the repeat: its hint');
+cRes(mk({claimResult:'invalid',lastStatus:422}));cShow();
+check(E('cMsg').textContent=='The server did not accept this e-mail address.'&&!cRetry,'repeat ends in 422: its message');
+cRes(mk({claimResult:'toomany',lastStatus:429,claimRetryInS:60}));cRes(mk({claimResult:'idle'}));cShow();
+check(E('cMsg').textContent=='','unlink during the repeat: hint gone');
 cBusy=true;cErr='';cRes(mk({claimResult:'queued'}));check(cBusy,'queued: still waiting');cBusy=false;
 // Blocked state in the grid; it wins over the other states and goes away when the server lets it in.
 check(cState(mk({blocked:true}))=='This device or e-mail is not allowed to connect. Contact support.','blocked state text');

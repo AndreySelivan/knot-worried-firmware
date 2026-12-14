@@ -80,9 +80,14 @@ struct LinkInput {
 
 // Link state: from claim answers and heartbeat (linked / claim_pending). Pending = link e-mail sent.
 enum class Claim : uint8_t { None = 0, Pending = 1, Linked = 2 };
-// Limit: 403 "Limit reached" on claim; Blocked: 403 "Not available" (D102). New values only at the end
-// (the page maps them by number).
-enum class ClaimResult : uint8_t { Idle = 0, Queued, Sent, Conflict, Invalid, TooMany, MailFailed, Failed, Limit, Blocked };
+// Limit: 403 "Limit reached" on claim; Blocked: 403 "Not available" (D102). Claim answers 429 (TooMany),
+// 502 (MailNotSent: the e-mail did not go out) and 503 (MailNotSetUp: e-mail is not set up on the server) are told
+// apart by the status code only; after them, and after a claim with no answer at all (NoServer: network error,
+// timeout), the claim is repeated on its own schedule (kBackoffFirstMs doubling to kBackoffMaxMs). Any other
+// answer ends the repeats. New values only at the end (the page maps them by number).
+enum class ClaimResult : uint8_t {
+  Idle = 0, Queued, Sent, Conflict, Invalid, TooMany, MailNotSent, Failed, Limit, Blocked, MailNotSetUp, NoServer
+};
 enum class Op : uint8_t { None = 0, Register, Claim, Batch, Heartbeat };
 
 struct Status {
@@ -95,7 +100,7 @@ struct Status {
   char deviceId[kIdMaxLen + 1] = {};
   uint32_t serverTimeUtc = 0;  // from the last heartbeat
   uint32_t claimSentAt = 0;    // utc of the last link e-mail (0 = none)
-  uint32_t limitUntil = 0;     // utc when a new e-mail may be sent after 429 (0 = no limit known)
+  uint32_t claimRetryInS = 0;  // claim got 429 / 502 / 503 or no answer: the next automatic try in (0 = none waiting)
   bool connected = false;     // last request reached the server
   bool goodLink = false;
   uint32_t lastSendUtc = 0;   // last accepted batch or heartbeat
@@ -216,8 +221,10 @@ class SyncClient {
   bool begin(const Deps& d);
   // Does at most one request. Call often (every second or so) from t_sync.
   Op tick(uint64_t nowMs, const LinkInput& in);
-  // From the page (via t_sync): send a claim on the next tick. resend: the same link again
-  // (server allows it once per 10 min); email "" = the last address of this run.
+  // From the page (via t_sync): send a claim on the next tick, at once (a waiting repeat after 429 / 502 / 503 /
+  // no answer is
+  // replaced and its schedule starts again). resend: the same link again (server allows it once per 10 min);
+  // email "" = the last address of this run.
   ClaimResult requestClaim(const char* email, bool resend = false);
   // Forget the local link state (the e-mail on the Cloud screen). The key, the registration and the
   // log cursor stay; the owner removes the link on the website.
@@ -251,6 +258,8 @@ class SyncClient {
   void ok(uint64_t nowMs, int status, bool unblocks = true);
   void fail(uint64_t nowMs, int status, bool unblocks = true);
   void authFailed(int status);
+  void endClaim();  // the queued claim is done: no repeat, the address wiped
+  void repeatClaim(uint64_t nowMs);  // the queued claim waits for its own schedule (1, 2, 4 … 30 min)
   bool blockedAnswer(uint64_t nowMs, const HttpResult& r);  // 403 "Not available": enters the blocked state
   void unblock(int status);                                 // any other HTTP answer leaves it
   void applyHeartbeat(const std::string& body);
@@ -271,13 +280,15 @@ class SyncClient {
   uint32_t serverTime_ = 0;
   Claim claim_ = Claim::None;
   char email_[72] = {};
-  char claimEmail_[96] = {};   // queued by the page, plain text, cleared after the request
+  char claimEmail_[96] = {};   // queued by the page, plain text, cleared after the final answer
   char lastEmail_[96] = {};    // last address sent in this run (RAM only), for resend
   bool resend_ = false;
   std::string lastHbBody_;     // body of the last heartbeat sent (diagnostics)
   bool hbNow_ = false;         // heartbeat right after a claim, without waiting for the good-link minute
   uint32_t claimSentAt_ = 0;
-  uint32_t limitUntil_ = 0;
+  bool claimRetry_ = false;      // claimEmail_ waits for claimRetryAtMs_ (after 429 / 502 / 503 / no answer)
+  uint64_t claimRetryAtMs_ = 0;
+  uint32_t claimBackoffMs_ = 0;  // own schedule, apart from the register / log / heartbeat pause
   ClaimResult claimResult_ = ClaimResult::Idle;
   bool connected_ = false;
   int lastStatus_ = 0;
